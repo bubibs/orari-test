@@ -5447,11 +5447,30 @@ ${emailBody}`
 
     async handleSubmitResetRequest(e) {
         e.preventDefault();
-        const identifier = document.getElementById('reset-req-identifier')?.value;
-        if (!identifier) return;
+        const identifierRaw = document.getElementById('reset-req-identifier')?.value;
+        if (!identifierRaw) return;
+        const identifier = identifierRaw.trim().toLowerCase();
+
+        // Sincronizza gli utenti dal cloud PRIMA di cercare: in una scheda
+        // privata o su un dispositivo nuovo l'utente puo' non esistere
+        // ancora in locale (stesso schema di login() in js/auth.js).
+        // Se il cloud non risponde, si procede comunque con gli utenti locali.
+        if (window.API && typeof window.API.fetchUsers === 'function') {
+            try {
+                const cloudUsers = await window.API.fetchUsers();
+                if (cloudUsers && cloudUsers.length > 0) {
+                    Auth.mergeCloudUsers(cloudUsers);
+                }
+            } catch (err) {
+                console.warn('Verifica utenti cloud durante richiesta reset:', err);
+            }
+        }
 
         const users = Auth.getUsers();
-        const user = users.find(u => u.email === identifier || u.username === identifier);
+        const user = users.find(u =>
+            (u.email && u.email.trim().toLowerCase() === identifier) ||
+            (u.username && u.username.trim().toLowerCase() === identifier)
+        );
         if (!user) {
             this.showToast('Utente non trovato.', 'error');
             return;
