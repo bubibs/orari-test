@@ -26,6 +26,7 @@ function doPost(e) {
   if (action === 'deleteUser') return deleteUser(params);
   if (action === 'saveResetRequest') return saveResetRequest(params);
   if (action === 'savePushSubscription') return savePushSubscription(params);
+  if (action === 'createEmailDraft') return createEmailDraft(params);
   if (action === 'getPushSubscriptions') return getPushSubscriptions(params);
   if (action === 'getResetRequests') return getResetRequests(params);
   if (action === 'updateResetRequest') return updateResetRequest(params);
@@ -252,8 +253,11 @@ function saveReport(report) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = getOrCreateSheet(ss, SHEET_REPORTS);
   
-  // Headers con supporto Multi-Tenant (user, userEmail)
-  const headers = ['id', 'date', 'type', 'location', 'starttime', 'endtime', 'totalhours', 'overtime', 'overtime25', 'overtime50', 'absence', 'lunchbreak', 'notes', 'timestamp', 'user', 'userEmail'];
+  // Headers con supporto Multi-Tenant (user, userEmail) e viaggio
+  // trasferta estero (travelid/traveldep/travelarr: i dati del viaggio
+  // sono campi del report salvati sul cloud come gli altri dati; il
+  // locale resta solo appoggio temporaneo in attesa di sincronizzazione).
+  const headers = ['id', 'date', 'type', 'location', 'starttime', 'endtime', 'totalhours', 'overtime', 'overtime25', 'overtime50', 'absence', 'lunchbreak', 'notes', 'timestamp', 'user', 'userEmail', 'travelid', 'traveldep', 'travelarr'];
   ensureHeaders(sheet, headers);
   
   const data = sheet.getDataRange().getValues();
@@ -275,7 +279,10 @@ function saveReport(report) {
     report.notes, 
     new Date(),
     report.userId || report.user || '',
-    report.userEmail || ''
+    report.userEmail || '',
+    report.travelId || '',
+    (report.travelLeg && report.travelLeg.dep) ? JSON.stringify(report.travelLeg.dep) : '',
+    (report.travelLeg && report.travelLeg.arr) ? JSON.stringify(report.travelLeg.arr) : ''
   ];
   
   if (rowIndex > -1) {
@@ -285,6 +292,35 @@ function saveReport(report) {
   }
   
   return ContentService.createTextOutput(JSON.stringify({success:true})).setMimeType(ContentService.MimeType.JSON);
+}
+
+// --- Bozza email con PDF allegato (invio report ad Amministrazione) ---
+// Crea una bozza Gmail con il PDF allegato: l'utente deve solo aprirla
+// e premere Invia. Dal browser non si puo' farlo: mailto non allega
+// file e la condivisione nativa non imposta il destinatario. Lo script
+// gira con l'account Google di Fabio, quindi la bozza nasce nella sua
+// Gmail. Il PDF arriva in base64 dal client.
+function createEmailDraft(params) {
+  const to = (params.to || '').toString().trim();
+  const subject = (params.subject || 'Report').toString();
+  const body = (params.body || '').toString();
+  const filename = (params.filename || 'Report.pdf').toString();
+  if (!to) {
+    return ContentService.createTextOutput(JSON.stringify({success:false, error:'Destinatario mancante.'})).setMimeType(ContentService.MimeType.JSON);
+  }
+  let attachments = [];
+  if (params.pdfBase64) {
+    try {
+      const bytes = Utilities.base64Decode(params.pdfBase64);
+      attachments.push(Utilities.newBlob(bytes, 'application/pdf', filename));
+    } catch (e) {
+      return ContentService.createTextOutput(JSON.stringify({success:false, error:'PDF non valido.'})).setMimeType(ContentService.MimeType.JSON);
+    }
+  }
+  const draft = GmailApp.createDraft(to, subject, body, { attachments: attachments });
+  let messageId = '';
+  try { messageId = draft.getMessage().getId(); } catch (e) { /* ignora */ }
+  return ContentService.createTextOutput(JSON.stringify({success:true, draftId: draft.getId(), messageId: messageId})).setMimeType(ContentService.MimeType.JSON);
 }
 
 function deleteReport(params) {

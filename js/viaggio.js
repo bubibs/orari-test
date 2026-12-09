@@ -13,9 +13,13 @@
 // notte) non cambiano: il viaggio compare solo per trasferta estero.
 // Le ore divise diventano un report normale per ogni giorno toccato
 // (stesso tipo trasferta_estero, cosi' diaria e stipendio le contano
-// come sempre); il dettaglio del viaggio resta scritto nelle note, che
-// sono l'unico campo che il backend cloud salva oltre alle colonne
-// standard, quindi sopravvive alla sincronizzazione.
+// come sempre). I dati del viaggio sono campi del report salvati sul
+// cloud come gli altri dati (colonne travelid/traveldep/travelarr nel
+// foglio Reports, dopo il deploy dello script Google): il locale resta
+// solo appoggio temporaneo in attesa di sincronizzazione, e alla
+// sincronizzazione i dati viaggio locali vengono conservati finche'
+// il cloud non li restituisce. Il dettaglio del viaggio resta scritto
+// anche nelle note, leggibile subito da chiunque apra il report.
 
 const Viaggio = {
     // Fusi comuni con citta' di riferimento. L'etichetta mostra
@@ -44,7 +48,10 @@ const Viaggio = {
         ['Australia/Sydney', 'Sydney (Australia)'],
         ['Pacific/Auckland', 'Auckland (Nuova Zelanda)'],
         ['America/New_York', 'New York (USA, costa est)'],
+        ['America/New_York', 'Boston (USA, costa est)'],
+        ['America/New_York', 'Virginia (USA, costa est)'],
         ['America/Chicago', 'Chicago (USA, centro)'],
+        ['America/Chicago', 'St. Louis (USA, centro)'],
         ['America/Denver', 'Denver (USA, montagna)'],
         ['America/Los_Angeles', 'Los Angeles (USA, costa ovest)'],
         ['America/Toronto', 'Toronto (Canada)'],

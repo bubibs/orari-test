@@ -398,6 +398,21 @@ export const Store = {
         return settings;
     },
 
+    // Legge partenza/arrivo del viaggio dalle colonne cloud
+    // traveldep/travelarr (stringhe JSON). Ritorna null se assenti o
+    // non validi: i report normali non hanno viaggio.
+    _parseTravelLeg(r) {
+        try {
+            const depRaw = r.traveldep;
+            const arrRaw = r.travelarr;
+            if (!depRaw || !arrRaw) return null;
+            const dep = typeof depRaw === 'string' ? JSON.parse(depRaw) : depRaw;
+            const arr = typeof arrRaw === 'string' ? JSON.parse(arrRaw) : arrRaw;
+            if (!dep || !arr || !dep.date || !dep.time || !dep.tz || !arr.date || !arr.time || !arr.tz) return null;
+            return { dep, arr };
+        } catch (e) { return null; }
+    },
+
     mergeCloudData(cloudData) {
         if (!cloudData) return;
 
@@ -553,13 +568,28 @@ export const Store = {
                     userId: r.userid || r.user || r.userId || '',
                     userEmail: r.useremail || r.userEmail || '',
                     userName: r.username || r.userName || '',
+                    travelId: r.travelid || '',
+                    travelLeg: this._parseTravelLeg(r),
                     synced: true
                 };
             });
 
             const map = new Map();
+            const localById = new Map(local.map(r => [String(r.id), r]));
             local.forEach(r => map.set(String(r.id), r));
-            cloud.forEach(r => map.set(String(r.id), r));
+            cloud.forEach(r => {
+                // I dati del viaggio sono campi del report sul cloud. Prima
+                // del deploy dello script nuovo il backend vecchio li scarta:
+                // il locale resta appoggio temporaneo in attesa di
+                // sincronizzazione, quindi si conservano i dati viaggio
+                // locali finche' il cloud non li restituisce.
+                const prev = localById.get(String(r.id));
+                if (prev && prev.travelLeg && !r.travelLeg) {
+                    r.travelLeg = prev.travelLeg;
+                    r.travelId = prev.travelId || r.travelId;
+                }
+                map.set(String(r.id), r);
+            });
 
             const sorted = Array.from(map.values()).sort((a, b) => new Date(b.date) - new Date(a.date));
             this.set(this.KEYS.REPORTS, sorted);

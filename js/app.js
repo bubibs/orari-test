@@ -220,22 +220,27 @@ const Views = {
                     <button class="btn btn-icon-only" style="background-color: #3b82f6; color: white; padding: 8px 16px;" onclick="app.navigate('home')">
                         <i class="ph ph-arrow-left"></i> Indietro
                     </button>
-                    <!-- Export Controls -->
-                    <div style="display:flex; align-items:center; gap:5px;">
-                        <input type="month" id="export-month" value="${currentMonth}" style="padding:5px; border-radius:8px; border:1px solid #444; background:#222; color:white;">
-                    </div>
                 </div>
-                
-                <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
-                     <button class="btn btn-sm" onclick="app.exportPDF('month')" title="Scarica PDF Mese" style="font-size:0.8rem;">
-                        <i class="ph ph-file-pdf"></i> Scarica PDF
-                    </button>
-                    <button class="btn btn-sm" style="background-color: #2563eb; color: white; font-size:0.8rem; font-weight:600;" onclick="app.sendPDFViaEmail('month')" title="Invia PDF ad Amministrazione">
-                        <i class="ph ph-envelope-simple"></i> Invia ad Amministrazione
-                    </button>
-                    <button class="btn btn-sm" onclick="app.exportPDF('year')" title="PDF Anno Selezionato" style="font-size:0.8rem;">
-                        <i class="ph ph-calendar"></i> PDF Anno
-                    </button>
+
+                <!-- Report PDF: stessa grafica, stessi colori, stessa identita' del resto dell'app -->
+                <div class="card">
+                    <h3 class="text-gold" style="margin:0 0 4px;"><i class="ph ph-file-pdf"></i> Report PDF</h3>
+                    <p class="text-muted" style="font-size:0.85rem; margin:0 0 14px;">Scarica il riepilogo dei report o invialo ad Amministrazione.</p>
+                    <div class="form-group">
+                        <label>Mese</label>
+                        <input type="month" id="export-month" value="${currentMonth}">
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        <button class="btn btn-primary" onclick="app.exportPDF('month')">
+                            <i class="ph ph-file-pdf"></i> Scarica PDF del mese
+                        </button>
+                        <button class="btn btn-primary" onclick="app.sendPDFViaEmail('month')">
+                            <i class="ph ph-envelope-simple"></i> Invia ad Amministrazione
+                        </button>
+                        <button class="btn btn-secondary" onclick="app.exportPDF('year')">
+                            <i class="ph ph-calendar"></i> Scarica PDF dell'anno
+                        </button>
+                    </div>
                 </div>
             </div>
             <h2 class="text-center text-gold mt-2 mb-4">Storico</h2>
@@ -2154,7 +2159,8 @@ class App {
         doc.setLineWidth(0.4);
         doc.line(signX, boxY + 23, signX + 48, boxY + 23);
 
-        return { doc, filename, title, monthName, year, selectedValue };
+        return { doc, filename, title, monthName, year, selectedValue,
+            totals: { totale: totaleComplessivo, ordinarie: totaleOrdinarie, ferie: totaleFerie, ot25: totaleOt25, ot50: totaleOt50, altreAssenze: totaleAltreAssenze, giorni: filtered.length } };
     }
 
     // --- Export Logic (PDF) ---
@@ -2164,62 +2170,202 @@ class App {
         result.doc.save(result.filename);
     }
 
-    // --- Send PDF via Native Email / Mail App (Apertura Immediata Diretta) ---
-    async sendPDFViaEmail(scope = 'month') {
+    // --- Invio PDF: bozza email gia' precompilata (destinatario, oggetto,
+    // messaggio e PDF allegato): basta premere Invia. ---
+    // Perche' serve il backend: dal browser non si puo' creare una bozza
+    // con allegato. mailto non allega file e la condivisione nativa non
+    // imposta il destinatario: e' quello che prima creava il "messaggio
+    // strano" (le righe "A: ..." e "Oggetto: ..." finivano come testo nel
+    // corpo e il destinatario andava scritto a mano). La bozza vera la crea
+    // lo script Google con GmailApp: il PDF va su in base64 e la bozza
+    // nasce nella Gmail di Fabio, con allegato. Finche' lo script nuovo
+    // non e' distribuito (passaggio in attesa), la bozza non si puo' creare
+    // e la modale offre i due ripieghi che funzionano davvero.
+    // Destinatario predefinito: amministrazione@tecnosistem.com, la Simona
+    // (Capelli, Amministrazione Tecnosistem) a cui Fabio manda gia' i
+    // report mensili — verificato dalla mail inviata il 3 dic 2026.
+    sendPDFViaEmail(scope = 'month') {
         const result = this.generatePDFDoc(scope);
         if (!result) return;
 
-        const { doc, filename, monthName, year } = result;
+        const { filename, monthName, year, totals } = result;
+        this._pendingPDF = result; // solo in memoria, finche' si invia
 
         const emailTo = 'amministrazione@tecnosistem.com';
         const emailSubject = scope === 'month'
             ? `Report ${monthName} ${year}`
             : `Report Anno ${year}`;
-        
+
         const currentUser = Auth.getCurrentUser();
-        const senderName = currentUser ? currentUser.name : 'Sandrini Fabio';
-        const emailBody = `ciao Simona ti inoltro il Report del mese di ${monthName} ${year}, buona giornata.
+        const senderName = currentUser ? currentUser.name : 'Fabio Sandrini';
+        const periodText = scope === 'month'
+            ? `il Report del mese di ${monthName} ${year}`
+            : `il Report dell'anno ${year}`;
+        const fmtH = h => String(Number(h || 0).toFixed(1)).replace('.', ',');
+        const summaryLine = `Riepilogo ore: ${fmtH(totals.totale)} h totali (ordinarie ${fmtH(totals.ordinarie)} h, straordinari 25% ${fmtH(totals.ot25)} h, 50% ${fmtH(totals.ot50)} h, ferie ${fmtH(totals.ferie)} h).`;
+        const emailBody = `ciao Simona ti inoltro ${periodText}, buona giornata.\n\n${senderName}\n\n${summaryLine}`;
 
-${senderName}`;
+        const container = document.getElementById('user-modal-container') || document.body;
+        document.getElementById('pdf-send-modal-overlay')?.remove();
 
-        const pdfBlob = doc.output('blob');
-        const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+        const modalDiv = document.createElement('div');
+        modalDiv.id = 'pdf-send-modal-overlay';
+        modalDiv.className = 'modal-overlay';
+        modalDiv.onclick = () => this.closePDFSendModal();
+        modalDiv.innerHTML = `
+            <div class="modal-card fade-in" onclick="event.stopPropagation()">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <i class="ph ph-envelope-simple text-gold" style="font-size:1.6rem;"></i>
+                        <h3 style="margin:0; font-size:1.15rem; color:var(--text); font-weight:700;">Invia report ad Amministrazione</h3>
+                    </div>
+                    <button type="button" class="btn btn-icon-only" style="padding:4px 8px; font-size:1.1rem; background:rgba(255,255,255,0.1);" onclick="app.closePDFSendModal()">
+                        <i class="ph ph-x"></i>
+                    </button>
+                </div>
+                <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:16px; text-align:left;">
+                    Si apre una bozza email gia' pronta con il PDF allegato: ti basta premere Invia. Puoi cambiare destinatario, oggetto e messaggio.
+                </p>
+                <div class="form-group" style="text-align:left;">
+                    <label>Destinatario</label>
+                    <input type="email" id="pdf-send-to" value="${emailTo}">
+                </div>
+                <div class="form-group" style="text-align:left;">
+                    <label>Oggetto</label>
+                    <input type="text" id="pdf-send-subject" value="${emailSubject}">
+                </div>
+                <div class="form-group" style="text-align:left;">
+                    <label>Messaggio</label>
+                    <textarea id="pdf-send-body" rows="6">${emailBody}</textarea>
+                </div>
+                <p style="font-size:0.84rem; color:var(--text-muted); text-align:left;">
+                    <i class="ph ph-paperclip"></i> Allegato: <strong style="color:var(--text);">${filename}</strong>
+                </p>
+                <div id="pdf-send-status" style="font-size:0.85rem; margin:10px 0; text-align:left;"></div>
+                <div id="pdf-send-fallback" style="display:none; border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:12px; text-align:left;">
+                    <p style="font-size:0.85rem; color:var(--text-muted);">La bozza automatica non e' ancora attiva: serve il passaggio sullo script Google (gia' in attesa). Intanto puoi inviare cosi':</p>
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        <button type="button" class="btn btn-secondary" onclick="app.sharePDFFallback()">
+                            <i class="ph ph-share-network"></i> Condividi con allegato
+                        </button>
+                        <button type="button" class="btn btn-secondary" onclick="app.mailtoPDFFallback()">
+                            <i class="ph ph-envelope"></i> Apri Mail (allega il PDF scaricato)
+                        </button>
+                    </div>
+                    <p style="font-size:0.8rem; color:var(--text-muted); margin-top:8px;">Con "Condividi" il PDF viaggia allegato ma il destinatario va incollato a mano (te lo copio io negli appunti). Con "Apri Mail" il PDF viene scaricato: allegalo alla mail prima di inviare.</p>
+                </div>
+                <div style="display:flex; gap:10px; margin-top:18px;">
+                    <button type="button" class="btn" style="flex:1; background:rgba(255,255,255,0.1);" onclick="app.closePDFSendModal()">Annulla</button>
+                    <button type="button" class="btn btn-primary" id="pdf-send-create-btn" style="flex:1.4;" onclick="app.createEmailDraftFromModal()">
+                        <i class="ph ph-paper-plane-right"></i> Crea bozza email
+                    </button>
+                </div>
+            </div>
+        `;
+        container.appendChild(modalDiv);
+    }
 
-        // Copia destinatario negli appunti per comodità immediata
-        try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(emailTo);
-            }
-        } catch (e) {
-            console.warn("Clipboard access:", e);
+    closePDFSendModal() {
+        this._pendingPDF = null;
+        document.getElementById('pdf-send-modal-overlay')?.remove();
+    }
+
+    // PDF in base64 (per l'invio allo script Google).
+    _pdfToBase64(doc) {
+        const buf = doc.output('arraybuffer');
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
         }
+        return btoa(bin);
+    }
 
-        // Su iPhone/iOS Safari e dispositivi che supportano la condivisione diretta di file:
-        // Apre direttamente il pannello nativo con l'app Mail e il PDF già allegato!
+    // Crea la bozza Gmail con il PDF allegato (via script Google).
+    async createEmailDraftFromModal() {
+        const result = this._pendingPDF;
+        if (!result) { this.showToast('Riapri l\'invio: il PDF non e\' piu\' pronto.', 'error'); return; }
+        const to = document.getElementById('pdf-send-to')?.value.trim() || '';
+        const subject = document.getElementById('pdf-send-subject')?.value || '';
+        const body = document.getElementById('pdf-send-body')?.value || '';
+        const statusEl = document.getElementById('pdf-send-status');
+        if (!to || !to.includes('@')) {
+            if (statusEl) statusEl.textContent = 'Controlla il destinatario: inserisci un indirizzo email valido.';
+            return;
+        }
+        const btn = document.getElementById('pdf-send-create-btn');
+        if (!this.setButtonLoading(btn, true, 'Creazione bozza…')) return;
+        try {
+            const pdfBase64 = this._pdfToBase64(result.doc);
+            const res = await API.createEmailDraft({ to, subject, body, filename: result.filename, pdfBase64 });
+            if (res && res.success && res.draftId) {
+                this._pendingPDF = null;
+                const draftUrl = res.messageId
+                    ? `https://mail.google.com/mail/u/0/#drafts/${res.messageId}`
+                    : 'https://mail.google.com/mail/u/0/#drafts';
+                const card = document.querySelector('#pdf-send-modal-overlay .modal-card');
+                if (card) {
+                    card.innerHTML = `
+                        <div style="text-align:center; padding:10px 0;">
+                            <i class="ph ph-check-circle text-gold" style="font-size:2.6rem;"></i>
+                            <h3 style="margin:12px 0 6px; color:var(--text);">Bozza pronta in Gmail</h3>
+                            <p style="font-size:0.9rem; color:var(--text-muted);">Destinatario: <strong style="color:var(--text);">${to}</strong><br>Allegato: ${result.filename}<br>Ti basta premere Invia.</p>
+                            <a class="btn btn-primary" href="${draftUrl}" target="_blank" rel="noopener" style="text-decoration:none; margin-top:12px;">
+                                <i class="ph ph-envelope-open"></i> Apri la bozza in Gmail
+                            </a>
+                            <button type="button" class="btn" style="background:rgba(255,255,255,0.1); margin-top:10px;" onclick="app.closePDFSendModal()">Chiudi</button>
+                        </div>`;
+                }
+                this.showToast('Bozza email pronta!');
+                return;
+            }
+            throw new Error((res && res.error) || 'Bozza non creata.');
+        } catch (e) {
+            console.warn('createEmailDraft fallito:', e);
+            if (statusEl) statusEl.textContent = 'Bozza automatica non disponibile ora.';
+            const fb = document.getElementById('pdf-send-fallback');
+            if (fb) fb.style.display = '';
+        } finally {
+            this.setButtonLoading(btn, false);
+        }
+    }
+
+    // Ripieghi (finche' lo script nuovo non e' distribuito).
+    async sharePDFFallback() {
+        const result = this._pendingPDF;
+        if (!result) return;
+        const to = document.getElementById('pdf-send-to')?.value.trim() || '';
+        const subject = document.getElementById('pdf-send-subject')?.value || '';
+        const body = document.getElementById('pdf-send-body')?.value || '';
+        const pdfBlob = result.doc.output('blob');
+        const pdfFile = new File([pdfBlob], result.filename, { type: 'application/pdf' });
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText && to) {
+                await navigator.clipboard.writeText(to);
+            }
+        } catch (e) { /* ignora */ }
         if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
             try {
-                this.showToast(`Apertura Mail... (Destinatario copiato: ${emailTo})`, 'success');
-                await navigator.share({
-                    files: [pdfFile],
-                    title: emailSubject,
-                    text: `A: ${emailTo}
-Oggetto: ${emailSubject}
-
-${emailBody}`
-                });
+                await navigator.share({ files: [pdfFile], title: subject, text: body });
                 return;
             } catch (err) {
-                if (err.name === 'AbortError') return;
-                console.warn("Share fallback:", err);
+                if (err && err.name === 'AbortError') return;
+                console.warn('Share fallback:', err);
             }
         }
+        this.mailtoPDFFallback();
+    }
 
-        // Fallback immediato con mailto per PC Desktop / browser senza file sharing:
-        // Scarica subito il PDF e apre immediatamente il client mail con destinatario e oggetto già compilati!
-        doc.save(filename);
-        const mailtoUrl = `mailto:${emailTo}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`;
-        window.location.href = mailtoUrl;
-        this.showToast('Mail aperta con destinatario e oggetto! Il PDF è nei file.', 'success');
+    mailtoPDFFallback() {
+        const result = this._pendingPDF;
+        if (!result) return;
+        const to = document.getElementById('pdf-send-to')?.value.trim() || '';
+        const subject = document.getElementById('pdf-send-subject')?.value || '';
+        const body = document.getElementById('pdf-send-body')?.value || '';
+        result.doc.save(result.filename);
+        window.location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        this.showToast('PDF scaricato: allegalo alla mail prima di inviare.', 'success');
     }
 
     // --- History Page ---

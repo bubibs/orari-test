@@ -79,6 +79,8 @@ export const API = {
 
     saveReport(report) { return this._post('saveReport', report); },
     deleteReport(id) { return this._post('deleteReport', { id }); },
+    // Bozza Gmail con PDF allegato (serve il deploy dello script nuovo).
+    createEmailDraft(data) { return this._post('createEmailDraft', data); },
     saveContact(contact) { return this._post('saveContact', contact); },
     deleteContact(id) { return this._post('deleteContact', { id }); },
     saveSettings(settings) { return this._post('saveSettings', settings); },
