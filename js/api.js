@@ -11,19 +11,23 @@ export const API = {
         return this.DEFAULT_ENDPOINT;
     },
 
-    // Timeout di ogni chiamata cloud (30 s): Google Apps Script a freddo
-    // puo' impiegare anche 30-60 s, e senza timeout il login restava
-    // bloccato su "Accesso in corso…" senza mai navigare. Con il timeout
-    // l'attesa si interrompe e l'utente puo' riprovare (il secondo
-    // tentativo trova di solito il backend gia' caldo e risponde in fretta).
-    FETCH_TIMEOUT_MS: 30000,
+    // Timeout di ogni chiamata cloud (60 s): Google Apps Script a freddo
+    // impiega anche 55-60 s (misurato dal vivo: redirect + avvio a freddo),
+    // quindi il vecchio timeout di 30 s abortiva SEMPRE prima della
+    // risposta e il login non entrava mai. Con 60 s il primo colpo a
+    // freddo arriva in tempo; se abortisce comunque, fetchUsers ritenta
+    // una volta da solo (il primo colpo scalda il backend e il secondo
+    // trova il servizio gia' attivo e risponde in fretta).
+    FETCH_TIMEOUT_MS: 60000,
 
-    // fetch con timeout: abortisce la richiesta oltre FETCH_TIMEOUT_MS.
+    // fetch con timeout: abortisce la richiesta oltre il timeout.
     // L'errore e' un AbortError, cosi' chi chiama puo' distinguerlo da
     // un errore di rete e dare un messaggio dedicato.
-    async _fetchWithTimeout(url, options = {}) {
+    // timeoutMs: se passato, sostituisce FETCH_TIMEOUT_MS per la chiamata.
+    async _fetchWithTimeout(url, options = {}, timeoutMs) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), this.FETCH_TIMEOUT_MS);
+        const ms = timeoutMs || this.FETCH_TIMEOUT_MS;
+        const timeoutId = setTimeout(() => controller.abort(), ms);
         try {
             return await fetch(url, { ...options, signal: controller.signal });
         } finally {
@@ -114,19 +118,33 @@ export const API = {
         return d.subscriptions || [];
     },
 
-    // Recupera tutti gli utenti dal cloud (usato da admin)
+    // Recupera tutti gli utenti dal cloud (usato da admin e dal login).
+    // Secondo tentativo automatico dopo un timeout: il primo colpo a
+    // freddo scalda il backend Apps Script e il secondo risponde in
+    // fretta. Solo se falliscono entrambi l'errore si propaga.
     async fetchUsers() {
-        try {
-            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData');
-            const data = await response.json();
-            return data.users || [];
-        } catch (error) {
-            // Il timeout si propaga: chi chiama (es. login) puo' dare un
-            // messaggio dedicato invece di "Utente non trovato".
-            if (error && error.name === 'AbortError') throw error;
-            console.error('Fetch users failed:', error);
-            return [];
+        const attempts = [this.FETCH_TIMEOUT_MS, Math.round(this.FETCH_TIMEOUT_MS * 1.5)];
+        let lastError = null;
+        for (let i = 0; i < attempts.length; i++) {
+            try {
+                const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData', {}, attempts[i]);
+                const data = await response.json();
+                return data.users || [];
+            } catch (error) {
+                lastError = error;
+                // Il timeout si propaga solo dopo l'ultimo tentativo:
+                // chi chiama (es. login) puo' dare un messaggio dedicato
+                // invece di "Utente non trovato".
+                if (error && error.name === 'AbortError' && i + 1 < attempts.length) {
+                    console.warn('Fetch users timeout (tentativo ' + (i + 1) + '), ritento: il backend si sta scaldando.');
+                    continue;
+                }
+                if (error && error.name === 'AbortError') throw error;
+                console.error('Fetch users failed:', error);
+                return [];
+            }
         }
+        throw lastError;
     },
 
     async fetchCloudData() {

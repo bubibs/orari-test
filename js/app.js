@@ -215,7 +215,7 @@ const Views = {
         const currentMonth = new Date().toISOString().slice(0, 7);
         return `
         <div class="fade-in">
-             <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+             <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px; min-width:0;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
                     <button class="btn btn-back" onclick="app.navigate('home')">
                         <i class="ph ph-arrow-left"></i> Indietro
@@ -291,7 +291,7 @@ const Views = {
 
                     <div class="form-group">
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="checkbox" name="hasDependentSpouse" style="width:auto; accent-color:var(--primary);"> Coniuge a carico
+                            <input type="checkbox" name="hasDependentSpouse"> Coniuge a carico
                         </label>
                         <small style="font-size:0.75rem; color:var(--text-muted);">Detrazione per coniuge fiscalmente a carico (TUIR art. 12: coniuge non separato con reddito annuo fino a 2.840,51 €). Viene applicata nel calcolo del netto.</small>
                     </div>
@@ -299,7 +299,7 @@ const Views = {
                     <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
                         <label>Notifiche</label>
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="checkbox" name="reminderReport18" style="width:auto; accent-color:var(--primary);"> Promemoria report ore 18:00
+                            <input type="checkbox" name="reminderReport18"> Promemoria report ore 18:00
                         </label>
                         <small style="font-size:0.75rem; color:var(--text-muted);">Alle 18:00 dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
                         <div id="push-status" style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;"></div>
@@ -1334,6 +1334,22 @@ class App {
 
         el.textContent = '"Caricamento ispirazione..."';
         if (authorEl) authorEl.textContent = '';
+
+        // Se la frase di lavoro tradotta arriva in ritardo (es. traduzione
+        // lato server, lenta a freddo), QuoteService avvisa con l'evento
+        // 'quote-updated': aggiorna la frase mostrata senza ricaricare.
+        if (!this._quoteUpdatedListener) {
+            this._quoteUpdatedListener = true;
+            window.addEventListener('quote-updated', (e) => {
+                const q = e && e.detail;
+                const elNow = document.getElementById('daily-quote');
+                const authorNow = document.getElementById('quote-author');
+                if (q && q.contentIt && elNow) {
+                    elNow.textContent = `"${q.contentIt}"`;
+                    if (authorNow) authorNow.textContent = q.author ? `- ${q.author}` : '';
+                }
+            });
+        }
 
         try {
             const q = window.QuoteService ? await window.QuoteService.getDailyQuote() : null;

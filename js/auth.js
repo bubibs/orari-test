@@ -265,8 +265,25 @@ export const Auth = {
             (u.isPrimary && this.isAdminIdentifier(idClean))
         );
 
-        // Se non trovato in locale, prova a sincronizzare gli utenti dal Cloud
-        if (!user && window.API && typeof window.API.fetchUsers === 'function') {
+        // NOVITA' (regressione login): se l'utente esiste in locale CON
+        // password, entra SUBITO senza aspettare il cloud: la password
+        // viene verificata in locale e la sincronizzazione avviene dopo,
+        // in background (sync() in app.js). Il cloud lento non deve
+        // bloccare l'accesso a chi ha gia' i dati sul dispositivo.
+        if (user && user.passwordHash) {
+            const inputHash = await this.hashPassword(password);
+            if (user.passwordHash !== inputHash) {
+                return { success: false, error: 'Password errata. Riprova o usa "Password dimenticata".' };
+            }
+            this.setCurrentUser(user);
+            return { success: true, user };
+        }
+
+        // Utente assente in locale o senza password: serve il cloud.
+        // fetchUsers ritenta da solo dopo un timeout (il primo colpo a
+        // freddo scalda il backend). Solo se fallisce anche il secondo
+        // tentativo si mostra l'errore di timeout.
+        if (window.API && typeof window.API.fetchUsers === 'function') {
             try {
                 const cloudUsers = await window.API.fetchUsers();
                 if (cloudUsers && cloudUsers.length > 0) {
@@ -278,8 +295,9 @@ export const Auth = {
                     );
                 }
             } catch (err) {
-                // Timeout cloud (30 s): non dire "Utente non trovato" per
-                // un utente che esiste ma non si e' riusciti a scaricare.
+                // Timeout cloud (dopo i tentativi di fetchUsers): non dire
+                // "Utente non trovato" per un utente che esiste ma non si
+                // e' riusciti a scaricare.
                 if (err && err.name === 'AbortError') {
                     return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
                 }
@@ -299,39 +317,13 @@ export const Auth = {
         }
 
         // Un account senza password non puo' mai entrare: la password
-        // valida viene sincronizzata dal cloud (mergeCloudUsers). Il
-        // segnaposto creato da init() esiste sempre in locale, quindi
-        // un utente senza password in locale puo' avere l'hash sul
-        // cloud: prima di bloccare il login, prova a sincronizzare
-        // dal cloud e rileggi l'utente locale. Se il cloud non e'
-        // raggiungibile o non restituisce hash, il login resta
-        // bloccato finche' la sincronizzazione non riesce. La password
-        // locale esistente non viene mai sovrascritta (mergeCloudUsers).
+        // valida viene sincronizzata dal cloud (mergeCloudUsers, gia'
+        // eseguito sopra). Se il cloud non ha risposto o non ha
+        // restituito l'hash, il login resta bloccato finche' la
+        // sincronizzazione non riesce. La password locale esistente
+        // non viene mai sovrascritta (mergeCloudUsers).
         if (!user.passwordHash) {
-            if (window.API && typeof window.API.fetchUsers === 'function') {
-                try {
-                    const cloudUsers = await window.API.fetchUsers();
-                    if (cloudUsers && cloudUsers.length > 0) {
-                        this.mergeCloudUsers(cloudUsers);
-                        users = this.getUsers();
-                        user = users.find(u =>
-                            (u.username && u.username.toLowerCase() === idClean) ||
-                            (u.email && u.email.toLowerCase() === idClean) ||
-                            (u.isPrimary && this.isAdminIdentifier(idClean))
-                        );
-                    }
-                } catch (err) {
-                    // Timeout cloud (30 s): non dire che la password non e'
-                    // disponibile se il cloud non ha risposto in tempo.
-                    if (err && err.name === 'AbortError') {
-                        return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
-                    }
-                    console.warn('Verifica utenti cloud durante login:', err);
-                }
-            }
-            if (!user || !user.passwordHash) {
-                return { success: false, error: 'Per questo account non e ancora disponibile una password valida su questo dispositivo. Controlla la connessione internet e riprova: la password viene sincronizzata dal cloud.' };
-            }
+            return { success: false, error: 'Per questo account non e ancora disponibile una password valida su questo dispositivo. Controlla la connessione internet e riprova: la password viene sincronizzata dal cloud.' };
         }
 
         const inputHash = await this.hashPassword(password);

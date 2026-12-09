@@ -125,6 +125,7 @@ body {
 main {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 20px;
 }
 
@@ -161,6 +162,7 @@ main {
     padding: 20px;
     margin-bottom: 20px;
     box-shadow: var(--shadow-sm);
+    min-width: 0;
 }
 
 .btn {
@@ -280,6 +282,74 @@ textarea:focus {
 
 .checkbox-wrapper input {
     width: auto;
+}
+
+.checkbox-wrapper label {
+    margin-bottom: 0;
+}
+
+/* Spunte in stile webapp (oro su scuro, stessa forma ovunque): niente
+   piu' lo stile standard del browser. Vale per tutte le caselle del
+   form report (pausa mensa, viaggio) e delle impostazioni (coniuge,
+   promemoria ore 18:00). */
+input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    padding: 0;
+    margin: 0;
+    display: inline-grid;
+    place-content: center;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 6px;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+input[type="checkbox"]:checked {
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+input[type="checkbox"]:checked::after {
+    content: '';
+    width: 12px;
+    height: 7px;
+    border-left: 2px solid #1a1a1a;
+    border-bottom: 2px solid #1a1a1a;
+    transform: rotate(-45deg) translate(1px, -1px);
+}
+
+input[type="checkbox"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* Selettori mese/data: su iOS Safari il controllo nativo con il testo
+   centrato ("dicembre 2026") puo' uscire dal bordo destro della card.
+   Testo a sinistra e larghezza vincolata alla card: il campo resta
+   dentro, allineato con gli altri elementi. */
+input[type="month"],
+input[type="date"] {
+    min-width: 0;
+    max-width: 100%;
+    text-align: left;
+}
+
+#export-month {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
 }
 
 /* Quote */

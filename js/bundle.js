@@ -273,8 +273,25 @@ const Auth = {
             (u.isPrimary && this.isAdminIdentifier(idClean))
         );
 
-        // Se non trovato in locale, prova a sincronizzare gli utenti dal Cloud
-        if (!user && window.API && typeof window.API.fetchUsers === 'function') {
+        // NOVITA' (regressione login): se l'utente esiste in locale CON
+        // password, entra SUBITO senza aspettare il cloud: la password
+        // viene verificata in locale e la sincronizzazione avviene dopo,
+        // in background (sync() in app.js). Il cloud lento non deve
+        // bloccare l'accesso a chi ha gia' i dati sul dispositivo.
+        if (user && user.passwordHash) {
+            const inputHash = await this.hashPassword(password);
+            if (user.passwordHash !== inputHash) {
+                return { success: false, error: 'Password errata. Riprova o usa "Password dimenticata".' };
+            }
+            this.setCurrentUser(user);
+            return { success: true, user };
+        }
+
+        // Utente assente in locale o senza password: serve il cloud.
+        // fetchUsers ritenta da solo dopo un timeout (il primo colpo a
+        // freddo scalda il backend). Solo se fallisce anche il secondo
+        // tentativo si mostra l'errore di timeout.
+        if (window.API && typeof window.API.fetchUsers === 'function') {
             try {
                 const cloudUsers = await window.API.fetchUsers();
                 if (cloudUsers && cloudUsers.length > 0) {
@@ -286,8 +303,9 @@ const Auth = {
                     );
                 }
             } catch (err) {
-                // Timeout cloud (30 s): non dire "Utente non trovato" per
-                // un utente che esiste ma non si e' riusciti a scaricare.
+                // Timeout cloud (dopo i tentativi di fetchUsers): non dire
+                // "Utente non trovato" per un utente che esiste ma non si
+                // e' riusciti a scaricare.
                 if (err && err.name === 'AbortError') {
                     return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
                 }
@@ -307,39 +325,13 @@ const Auth = {
         }
 
         // Un account senza password non puo' mai entrare: la password
-        // valida viene sincronizzata dal cloud (mergeCloudUsers). Il
-        // segnaposto creato da init() esiste sempre in locale, quindi
-        // un utente senza password in locale puo' avere l'hash sul
-        // cloud: prima di bloccare il login, prova a sincronizzare
-        // dal cloud e rileggi l'utente locale. Se il cloud non e'
-        // raggiungibile o non restituisce hash, il login resta
-        // bloccato finche' la sincronizzazione non riesce. La password
-        // locale esistente non viene mai sovrascritta (mergeCloudUsers).
+        // valida viene sincronizzata dal cloud (mergeCloudUsers, gia'
+        // eseguito sopra). Se il cloud non ha risposto o non ha
+        // restituito l'hash, il login resta bloccato finche' la
+        // sincronizzazione non riesce. La password locale esistente
+        // non viene mai sovrascritta (mergeCloudUsers).
         if (!user.passwordHash) {
-            if (window.API && typeof window.API.fetchUsers === 'function') {
-                try {
-                    const cloudUsers = await window.API.fetchUsers();
-                    if (cloudUsers && cloudUsers.length > 0) {
-                        this.mergeCloudUsers(cloudUsers);
-                        users = this.getUsers();
-                        user = users.find(u =>
-                            (u.username && u.username.toLowerCase() === idClean) ||
-                            (u.email && u.email.toLowerCase() === idClean) ||
-                            (u.isPrimary && this.isAdminIdentifier(idClean))
-                        );
-                    }
-                } catch (err) {
-                    // Timeout cloud (30 s): non dire che la password non e'
-                    // disponibile se il cloud non ha risposto in tempo.
-                    if (err && err.name === 'AbortError') {
-                        return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
-                    }
-                    console.warn('Verifica utenti cloud durante login:', err);
-                }
-            }
-            if (!user || !user.passwordHash) {
-                return { success: false, error: 'Per questo account non e ancora disponibile una password valida su questo dispositivo. Controlla la connessione internet e riprova: la password viene sincronizzata dal cloud.' };
-            }
+            return { success: false, error: 'Per questo account non e ancora disponibile una password valida su questo dispositivo. Controlla la connessione internet e riprova: la password viene sincronizzata dal cloud.' };
         }
 
         const inputHash = await this.hashPassword(password);
@@ -944,19 +936,23 @@ const API = {
         return this.DEFAULT_ENDPOINT;
     },
 
-    // Timeout di ogni chiamata cloud (30 s): Google Apps Script a freddo
-    // puo' impiegare anche 30-60 s, e senza timeout il login restava
-    // bloccato su "Accesso in corso…" senza mai navigare. Con il timeout
-    // l'attesa si interrompe e l'utente puo' riprovare (il secondo
-    // tentativo trova di solito il backend gia' caldo e risponde in fretta).
-    FETCH_TIMEOUT_MS: 30000,
+    // Timeout di ogni chiamata cloud (60 s): Google Apps Script a freddo
+    // impiega anche 55-60 s (misurato dal vivo: redirect + avvio a freddo),
+    // quindi il vecchio timeout di 30 s abortiva SEMPRE prima della
+    // risposta e il login non entrava mai. Con 60 s il primo colpo a
+    // freddo arriva in tempo; se abortisce comunque, fetchUsers ritenta
+    // una volta da solo (il primo colpo scalda il backend e il secondo
+    // trova il servizio gia' attivo e risponde in fretta).
+    FETCH_TIMEOUT_MS: 60000,
 
-    // fetch con timeout: abortisce la richiesta oltre FETCH_TIMEOUT_MS.
+    // fetch con timeout: abortisce la richiesta oltre il timeout.
     // L'errore e' un AbortError, cosi' chi chiama puo' distinguerlo da
     // un errore di rete e dare un messaggio dedicato.
-    async _fetchWithTimeout(url, options = {}) {
+    // timeoutMs: se passato, sostituisce FETCH_TIMEOUT_MS per la chiamata.
+    async _fetchWithTimeout(url, options = {}, timeoutMs) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), this.FETCH_TIMEOUT_MS);
+        const ms = timeoutMs || this.FETCH_TIMEOUT_MS;
+        const timeoutId = setTimeout(() => controller.abort(), ms);
         try {
             return await fetch(url, { ...options, signal: controller.signal });
         } finally {
@@ -1047,19 +1043,33 @@ const API = {
         return d.subscriptions || [];
     },
 
-    // Recupera tutti gli utenti dal cloud (usato da admin)
+    // Recupera tutti gli utenti dal cloud (usato da admin e dal login).
+    // Secondo tentativo automatico dopo un timeout: il primo colpo a
+    // freddo scalda il backend Apps Script e il secondo risponde in
+    // fretta. Solo se falliscono entrambi l'errore si propaga.
     async fetchUsers() {
-        try {
-            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData');
-            const data = await response.json();
-            return data.users || [];
-        } catch (error) {
-            // Il timeout si propaga: chi chiama (es. login) puo' dare un
-            // messaggio dedicato invece di "Utente non trovato".
-            if (error && error.name === 'AbortError') throw error;
-            console.error('Fetch users failed:', error);
-            return [];
+        const attempts = [this.FETCH_TIMEOUT_MS, Math.round(this.FETCH_TIMEOUT_MS * 1.5)];
+        let lastError = null;
+        for (let i = 0; i < attempts.length; i++) {
+            try {
+                const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData', {}, attempts[i]);
+                const data = await response.json();
+                return data.users || [];
+            } catch (error) {
+                lastError = error;
+                // Il timeout si propaga solo dopo l'ultimo tentativo:
+                // chi chiama (es. login) puo' dare un messaggio dedicato
+                // invece di "Utente non trovato".
+                if (error && error.name === 'AbortError' && i + 1 < attempts.length) {
+                    console.warn('Fetch users timeout (tentativo ' + (i + 1) + '), ritento: il backend si sta scaldando.');
+                    continue;
+                }
+                if (error && error.name === 'AbortError') throw error;
+                console.error('Fetch users failed:', error);
+                return [];
+            }
         }
+        throw lastError;
     },
 
     async fetchCloudData() {
@@ -3060,11 +3070,18 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
 // - Se non c'e' proprio nessuna frase disponibile: getDailyQuote()
 //   restituisce null e il chiamante mostra un testo neutro.
 //
-// Limiti onesti dei servizi di traduzione gratuiti: MyMemory ha una quota
-// gratuita giornaliera per IP (puo' rispondere 429) e l'endpoint Google
-// gtx puo' essere bloccato su alcune reti. Per questo esiste la catena
-// di ripiego sopra: la traduzione lato client e' il percorso principale,
-// la citazione italiana del cloud e' il ripiego affidabile.
+// Limiti onesti dei servizi gratuiti (verificati dal vivo il 9/12/2026):
+// api.quotable.io risponde con "Empty reply from server" e Google gtx
+// restituisce una pagina di blocco; MyMemory risponde ma con la quota
+// gratuita giornaliera per IP spesso esaurita. Per questo le fonti e le
+// traduzioni sono a catena: se Quotable non risponde si passa a
+// DummyJSON e a Type.fit (entrambi raggiungibili e gratuiti), e se
+// MyMemory e Google falliscono si prova la traduzione lato server con
+// LanguageApp (azione ?action=translate del backend Apps Script, attiva
+// dopo il redeploy). Il ripiego generico del cloud NON viene mai
+// memorizzato come frase del giorno: ogni apertura riprova il percorso
+// della frase di lavoro, e se arriva in ritardo aggiorna la frase
+// mostrata con l'evento 'quote-updated'.
 (function () {
     'use strict';
 
@@ -3079,7 +3096,18 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
     // namespaced per utente: la frase del giorno e' uguale per tutti).
     var KEY_SERVER_QUOTE = 'tecnosistem_quote';
     var API_BASE = 'https://api.quotable.io';
+    var DUMMYJSON_BASE = 'https://dummyjson.com';
+    var TYPEFIT_URL = 'https://type.fit/api/quotes';
     var TRANSLATE_TIMEOUT_MS = 8000;
+    // Traduzione lato server (Apps Script, LanguageApp): il backend a
+    // freddo puo' impiegare anche un minuto, quindi timeout lungo.
+    var SERVER_TRANSLATE_TIMEOUT_MS = 75000;
+    // Parole legate al lavoro: servono a preferire, tra le frasi delle
+    // fonti generiche, quelle coerenti col mondo del lavoro.
+    var WORK_WORDS = /work|job|success|goal|effort|dream|future|action|achiev|persever|discipline|ambition|career|learn|grow|challenge|opportunit|leader|team|believe|possible|change|create|build|start|today|morning|labour|labor|business|diligence|practice|progress|purpose|vision|focus|commitment/i;
+    // L'aggiornamento in background (frase di lavoro arrivata dopo il
+    // ripiego) parte al massimo una volta per caricamento pagina.
+    var upgradeStarted = false;
 
     function todayStr(d) {
         d = d || new Date();
@@ -3198,8 +3226,26 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         return cleanTranslation(parts.join(''), text);
     }
 
-    // Catena di traduzione: prima MyMemory, poi Google gtx. null se
-    // entrambi falliscono.
+    // Traduzione lato server con LanguageApp (azione ?action=translate del
+    // backend Apps Script, attiva dopo il redeploy). Se il backend vecchio
+    // risponde "Unknown action" o non risponde in tempo, ritorna null.
+    async function translateViaServer(text) {
+        try {
+            var endpoint = (typeof window !== 'undefined' && window.API && window.API.ENDPOINT) ? window.API.ENDPOINT : null;
+            if (!endpoint || !text) return null;
+            var url = endpoint + '?action=translate&sl=en&tl=it&text=' + encodeURIComponent(text);
+            var res = await fetchWithTimeout(url, SERVER_TRANSLATE_TIMEOUT_MS);
+            if (!res.ok) return null;
+            var data = await res.json();
+            if (!data || data.success === false || !data.translatedText) return null;
+            return cleanTranslation(data.translatedText, text);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Catena di traduzione: prima MyMemory, poi Google gtx, poi il server
+    // (LanguageApp, affidabile ma lento a freddo). null se falliscono tutte.
     async function translateToItalian(text) {
         if (!text) return null;
         try {
@@ -3207,10 +3253,78 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             if (t) return t;
         } catch (e) { /* prossimo tentativo */ }
         try {
-            return await translateGoogle(text);
+            var g = await translateGoogle(text);
+            if (g) return g;
+        } catch (e) { /* prossimo tentativo */ }
+        try {
+            return await translateViaServer(text);
         } catch (e) {
             return null;
         }
+    }
+
+    // --- Fonti alternative (Quotable a volte non risponde: "Empty reply
+    // from server", verificato dal vivo). Entrambe gratuite, senza chiave,
+    // raggiungibili. Le frasi sono generiche: si preferiscono quelle con
+    // parole legate al lavoro, senza mai scrivere frasi nel codice. ---
+
+    function isWorkRelated(text) {
+        return !!(text && WORK_WORDS.test(text));
+    }
+
+    // DummyJSON: GET /quotes/random -> { id, quote, author }.
+    async function fetchDummyJsonQuote() {
+        try {
+            var res = await fetchWithTimeout(DUMMYJSON_BASE + '/quotes/random');
+            if (!res.ok) return null;
+            var data = await res.json();
+            if (!data || !data.quote) return null;
+            return { _id: 'dummyjson-' + data.id, content: data.quote, author: data.author || '' };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Type.fit: GET /api/quotes -> [{ text, author }, ...] (lista intera).
+    // Si sceglie per giorno dell'anno tra quelle legate al lavoro, cosi'
+    // la frase e' stabile in giornata senza dipendere dal caso.
+    async function fetchTypeFitQuote() {
+        try {
+            var res = await fetchWithTimeout(TYPEFIT_URL);
+            if (!res.ok) return null;
+            var list = await res.json();
+            if (!Array.isArray(list) || list.length === 0) return null;
+            var dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0)) / 86400000);
+            var work = list.filter(function (q) { return q && q.text && isWorkRelated(q.text); });
+            var pool = work.length > 0 ? work : list;
+            var pick = pool[dayOfYear % pool.length];
+            if (!pick || !pick.text) return null;
+            return { _id: 'typefit-' + dayOfYear, content: pick.text, author: pick.author || '' };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Frase di lavoro online: Quotable (tag di lavoro) e, se non risponde,
+    // DummyJSON (fino a 6 tentativi per trovarne una legata al lavoro) e
+    // Type.fit (scelta del giorno). Restituisce { _id, content, author }.
+    async function fetchWorkQuote(seen) {
+        try {
+            var q = await fetchFreshQuote(seen);
+            if (q) return q;
+        } catch (e) { /* prossima fonte */ }
+        for (var i = 0; i < 6; i++) {
+            try {
+                var d = await fetchDummyJsonQuote();
+                if (d && isWorkRelated(d.content) && seen.indexOf(d._id) === -1) return d;
+                if (d && i === 5) return d; // all'ultimo tentativo accetta anche generica
+            } catch (e) { break; }
+        }
+        try {
+            var t = await fetchTypeFitQuote();
+            if (t) return t;
+        } catch (e) { /* nessuna fonte disponibile */ }
+        return null;
     }
 
     // Citazione italiana fornita dal backend cloud (Apps Script: frase del
@@ -3241,18 +3355,53 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         return null;
     }
 
+    // Prova in background a sostituire il ripiego generico con una frase
+    // di lavoro tradotta (la traduzione lato server puo' impiegare anche
+    // un minuto: non blocca la home). Se riesce, salva la frase del
+    // giorno e avvisa l'app con l'evento 'quote-updated'.
+    async function upgradeInBackground() {
+        if (upgradeStarted) return;
+        upgradeStarted = true;
+        try {
+            var today = todayStr();
+            var seen = getSeen();
+            var fresh = await fetchWorkQuote(seen);
+            if (!fresh) return;
+            var it = await translateToItalian(fresh.content);
+            if (!it) return;
+            var quote = {
+                date: today,
+                id: fresh._id,
+                content: fresh.content,
+                contentIt: it,
+                author: fresh.author || '',
+                source: 'work'
+            };
+            writeJSON(KEY_DAILY, quote);
+            markSeen(fresh._id);
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+                window.dispatchEvent(new CustomEvent('quote-updated', { detail: quote }));
+            }
+        } catch (e) { /* resta il ripiego mostrato */ }
+    }
+
     async function getDailyQuote() {
         var today = todayStr();
         var stored = readJSON(KEY_DAILY);
 
-        // Stessa frase per tutta la giornata (solo se ha il testo italiano).
-        if (stored && stored.date === today && stored.contentIt) {
+        // Stessa frase per tutta la giornata, ma SOLO se e' una frase di
+        // lavoro tradotta (source 'work'). Il ripiego generico del cloud
+        // NON blocca piu' i tentativi: ogni apertura riprova il percorso
+        // della frase di lavoro (prima era memorizzato come frase del
+        // giorno e restava quello per tutto il giorno, identico alla
+        // vecchia app).
+        if (stored && stored.date === today && stored.contentIt && stored.source !== 'server') {
             return stored;
         }
 
         var seen = getSeen();
         try {
-            var fresh = await fetchFreshQuote(seen);
+            var fresh = await fetchWorkQuote(seen);
             if (fresh) {
                 // Traduci in italiano: la frase inglese non viene mai mostrata.
                 var it = await translateToItalian(fresh.content);
@@ -3262,7 +3411,8 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
                         id: fresh._id,
                         content: fresh.content,
                         contentIt: it,
-                        author: fresh.author || ''
+                        author: fresh.author || '',
+                        source: 'work'
                     };
                     writeJSON(KEY_DAILY, quote);
                     markSeen(fresh._id);
@@ -3274,11 +3424,14 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             // Servizio non raggiungibile: si passa al ripiego sotto.
         }
 
-        // Ripiego 1: citazione italiana del cloud (se presente). Viene
-        // memorizzata come frase di oggi, cosi' resta stabile in giornata.
+        // Ripiego 1: citazione italiana del cloud (se presente). NON viene
+        // memorizzata come frase di oggi: resta solo mostrata, e intanto
+        // parte in background il tentativo di sostituirla con una frase di
+        // lavoro tradotta (anche via server, che e' lento a freddo).
         var server = getServerQuote();
         if (server) {
-            var serverQuote = {
+            upgradeInBackground();
+            return {
                 date: today,
                 id: null,
                 content: null,
@@ -3286,16 +3439,16 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
                 author: server.author,
                 source: 'server'
             };
-            writeJSON(KEY_DAILY, serverQuote);
-            return serverQuote;
         }
 
         // Ripiego 2: frase italiana del giorno precedente, se esiste.
         if (stored && stored.contentIt) {
+            upgradeInBackground();
             return stored;
         }
 
         // Niente disponibile: il chiamante mostra un testo neutro.
+        upgradeInBackground();
         return null;
     }
 
@@ -3308,7 +3461,10 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             getSeen: getSeen,
             markSeen: markSeen,
             fetchFreshQuote: fetchFreshQuote,
+            fetchWorkQuote: fetchWorkQuote,
+            isWorkRelated: isWorkRelated,
             translateToItalian: translateToItalian,
+            translateViaServer: translateViaServer,
             getServerQuote: getServerQuote
         }
     };
@@ -3969,7 +4125,7 @@ const Views = {
         const currentMonth = new Date().toISOString().slice(0, 7);
         return `
         <div class="fade-in">
-             <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+             <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px; min-width:0;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
                     <button class="btn btn-back" onclick="app.navigate('home')">
                         <i class="ph ph-arrow-left"></i> Indietro
@@ -4045,7 +4201,7 @@ const Views = {
 
                     <div class="form-group">
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="checkbox" name="hasDependentSpouse" style="width:auto; accent-color:var(--primary);"> Coniuge a carico
+                            <input type="checkbox" name="hasDependentSpouse"> Coniuge a carico
                         </label>
                         <small style="font-size:0.75rem; color:var(--text-muted);">Detrazione per coniuge fiscalmente a carico (TUIR art. 12: coniuge non separato con reddito annuo fino a 2.840,51 €). Viene applicata nel calcolo del netto.</small>
                     </div>
@@ -4053,7 +4209,7 @@ const Views = {
                     <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
                         <label>Notifiche</label>
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="checkbox" name="reminderReport18" style="width:auto; accent-color:var(--primary);"> Promemoria report ore 18:00
+                            <input type="checkbox" name="reminderReport18"> Promemoria report ore 18:00
                         </label>
                         <small style="font-size:0.75rem; color:var(--text-muted);">Alle 18:00 dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
                         <div id="push-status" style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;"></div>
@@ -5088,6 +5244,22 @@ class App {
 
         el.textContent = '"Caricamento ispirazione..."';
         if (authorEl) authorEl.textContent = '';
+
+        // Se la frase di lavoro tradotta arriva in ritardo (es. traduzione
+        // lato server, lenta a freddo), QuoteService avvisa con l'evento
+        // 'quote-updated': aggiorna la frase mostrata senza ricaricare.
+        if (!this._quoteUpdatedListener) {
+            this._quoteUpdatedListener = true;
+            window.addEventListener('quote-updated', (e) => {
+                const q = e && e.detail;
+                const elNow = document.getElementById('daily-quote');
+                const authorNow = document.getElementById('quote-author');
+                if (q && q.contentIt && elNow) {
+                    elNow.textContent = `"${q.contentIt}"`;
+                    if (authorNow) authorNow.textContent = q.author ? `- ${q.author}` : '';
+                }
+            });
+        }
 
         try {
             const q = window.QuoteService ? await window.QuoteService.getDailyQuote() : null;

@@ -45,6 +45,7 @@ function doGet(e) {
   if (action === 'getData') return getData(e.parameter);
   if (action === 'getResetRequests') return getResetRequests(e.parameter);
   if (action === 'getPushSubscriptions') return getPushSubscriptions(e.parameter);
+  if (action === 'translate') return translateAction(e.parameter);
 
   return ContentService.createTextOutput(JSON.stringify({success:false, error:'Unknown action'})).setMimeType(ContentService.MimeType.JSON);
 }
@@ -247,6 +248,26 @@ function getDailyQuote() {
         return { text: "L'unico modo per fare un ottimo lavoro è amare quello che fai.", author: "Steve Jobs" };
     }
     return { text: "Tutto sembra impossibile finché non viene fatto.", author: "Nelson Mandela" };
+}
+
+// Traduzione di un testo con LanguageApp (usata dall'app per tradurre in
+// italiano la frase di lavoro del giorno quando MyMemory e Google gtx non
+// rispondono). GET ?action=translate&text=...&sl=en&tl=it — attiva dopo
+// il redeploy dello script (il backend vecchio risponde 'Unknown action').
+function translateAction(params) {
+  params = params || {};
+  const text = String(params.text || '').slice(0, 500);
+  const sl = String(params.sl || 'en').slice(0, 5);
+  const tl = String(params.tl || 'it').slice(0, 5);
+  if (!text) {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, error: 'Testo mancante' })).setMimeType(ContentService.MimeType.JSON);
+  }
+  try {
+    const translatedText = LanguageApp.translate(text, sl, tl);
+    return ContentService.createTextOutput(JSON.stringify({ success: true, translatedText: translatedText })).setMimeType(ContentService.MimeType.JSON);
+  } catch (e) {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, error: String(e) })).setMimeType(ContentService.MimeType.JSON);
+  }
 }
 
 function saveReport(report) {
