@@ -245,6 +245,20 @@ main {
     background: rgba(255, 255, 255, 0.15);
 }
 
+/* X di chiusura del riquadro AI: sempre oro (#FFD700, var(--primary)),
+   in tutti gli stati (normale, hover, al tocco, focus). */
+.ai-close-btn,
+.ai-close-btn i {
+    color: var(--primary);
+}
+
+.ai-close-btn:hover,
+.ai-close-btn:active,
+.ai-close-btn:focus,
+.ai-close-btn:focus-visible {
+    color: var(--primary);
+}
+
 /* Forms */
 .form-group {
     margin-bottom: 16px;

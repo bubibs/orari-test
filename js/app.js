@@ -3332,7 +3332,7 @@ class App {
                             <span style="font-size:0.75rem; color:var(--primary);">Tecnosistem Intelligence</span>
                         </div>
                     </div>
-                    <button type="button" class="btn btn-icon-only" style="padding:4px 8px; font-size:1.1rem; background:rgba(255,255,255,0.1);" onclick="app.closeAIAssistant()">
+                    <button type="button" class="btn btn-icon-only ai-close-btn" style="padding:4px 8px; font-size:1.1rem; background:rgba(255,255,255,0.1);" onclick="app.closeAIAssistant()">
                         <i class="ph ph-x"></i>
                     </button>
                 </div>
