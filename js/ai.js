@@ -666,30 +666,61 @@ export const AI = {
         };
     },
 
-    // Calcolo stima stipendio
+    // Calcolo stima stipendio. Quando l'app è caricata usa lo stesso
+    // motore fiscale cumulativo della pagina Stipendio (CCNL, TUIR art.
+    // 11/13, cuneo L. 207/2024); fuori dall'app usa la formula semplice
+    // qui sotto, con gli straordinari separati 25%/50% e senza i vecchi
+    // default che scattavano anche con i valori a zero.
     calculateSalarySummary(reports, settings, monthStr) {
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-        const baseSalary = parseFloat(settings.baseSalary) || 3480.76;
-        const hourlyRate = parseFloat(settings.hourlyRate) || 17.23;
-        const taxRate = parseFloat(settings.taxRate) || 27;
+        if (typeof window !== 'undefined' && window.app && typeof window.app.calculateSalaryStats === 'function') {
+            try {
+                const stats = window.app.calculateSalaryStats(monthStr);
+                return {
+                    text: `💰 **Stima Calcolo Stipendio (${monthStr}):**\n\n` +
+                          `• **Paga Base Mensile:** € ${stats.base.toFixed(2)}\n` +
+                          `• **Straordinari:** € ${(stats.extra25 + stats.extra50).toFixed(2)} (${stats.ot25.toFixed(1)}h al 25%, ${stats.ot50.toFixed(1)}h al 50%)\n` +
+                          `• **Indennità Trasferte:** € ${stats.allowance.toFixed(2)}\n` +
+                          `------------------------------------\n` +
+                          `• **Totale Lordo Stimato:** € ${stats.lordo.toFixed(2)}\n` +
+                          `• **INPS (9,19%):** − € ${stats.inps.toFixed(2)}\n` +
+                          `• **IRPEF netta del mese (cumulato annuo):** − € ${stats.irpef.toFixed(2)}\n` +
+                          `• **Addizionale regionale Lombardia:** − € ${stats.addizionali.toFixed(2)}\n` +
+                          `• **Totale Netto Stimato:** **€ ${stats.netto.toFixed(2)}**\n\n` +
+                          `*Stima con calcolo cumulato da gennaio (CCNL Metalmeccanici, non è il cedolino). Vedi il dettaglio nella sezione Stipendio.*`,
+                    action: {
+                        label: '💶 Apri Dettaglio Stipendio',
+                        type: 'navigate',
+                        view: 'salary'
+                    }
+                };
+            } catch (e) { /* ripiego sulla formula semplice qui sotto */ }
+        }
 
-        let otHours = 0;
+        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
+        const numOrZero = (v) => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+        const baseSalary = numOrZero(settings.baseSalary);
+        const hourlyRate = numOrZero(settings.hourlyRate);
+        const taxRate = numOrZero(settings.taxRate);
+
+        let ot25Hours = 0, ot50Hours = 0;
         let returnAllowances = 0;
         let overnightAllowances = 0;
         let foreignAllowances = 0;
 
         monthReports.forEach(r => {
-            const ot = parseFloat(r.overtime25 || 0) + parseFloat(r.overtime50 || 0) || parseFloat(r.overtime || 0);
-            otHours += ot;
+            const ot25 = parseFloat(r.overtime25 || 0);
+            const ot50 = parseFloat(r.overtime50 || 0);
+            if ((ot25 + ot50) > 0) { ot25Hours += ot25; ot50Hours += ot50; }
+            else ot25Hours += parseFloat(r.overtime || 0);
             if (r.type === 'trasferta_rientro') returnAllowances++;
             if (r.type === 'trasferta_notte') overnightAllowances++;
             if (r.type === 'trasferta_estero') foreignAllowances++;
         });
 
-        const otPay = otHours * (hourlyRate * 1.25);
-        const allowancesTotal = (returnAllowances * (settings.allowanceReturn || 30)) +
-                                (overnightAllowances * (settings.allowanceOvernight || 60)) +
-                                (foreignAllowances * (settings.allowanceForeign || 105));
+        const otPay = ot25Hours * (hourlyRate * 1.25) + ot50Hours * (hourlyRate * 1.50);
+        const allowancesTotal = (returnAllowances * numOrZero(settings.allowanceReturn)) +
+                                (overnightAllowances * numOrZero(settings.allowanceOvernight)) +
+                                (foreignAllowances * numOrZero(settings.allowanceForeign));
 
         const lordo = baseSalary + otPay + allowancesTotal;
         const netto = lordo * (1 - (taxRate / 100));
@@ -697,7 +728,7 @@ export const AI = {
         return {
             text: `💰 **Stima Calcolo Stipendio (${monthStr}):**\n\n` +
                   `• **Paga Base Mensile:** € ${baseSalary.toFixed(2)}\n` +
-                  `• **Straordinari (${otHours.toFixed(1)}h):** € ${otPay.toFixed(2)}\n` +
+                  `• **Straordinari (${(ot25Hours + ot50Hours).toFixed(1)}h):** € ${otPay.toFixed(2)} (${ot25Hours.toFixed(1)}h al 25%, ${ot50Hours.toFixed(1)}h al 50%)\n` +
                   `• **Indennità Trasferte (${returnAllowances + overnightAllowances + foreignAllowances} gg):** € ${allowancesTotal.toFixed(2)}\n` +
                   `------------------------------------\n` +
                   `• **Totale Lordo Stimato:** € ${lordo.toFixed(2)}\n` +

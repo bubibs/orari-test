@@ -2323,30 +2323,61 @@ const AI = {
         };
     },
 
-    // Calcolo stima stipendio
+    // Calcolo stima stipendio. Quando l'app è caricata usa lo stesso
+    // motore fiscale cumulativo della pagina Stipendio (CCNL, TUIR art.
+    // 11/13, cuneo L. 207/2024); fuori dall'app usa la formula semplice
+    // qui sotto, con gli straordinari separati 25%/50% e senza i vecchi
+    // default che scattavano anche con i valori a zero.
     calculateSalarySummary(reports, settings, monthStr) {
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-        const baseSalary = parseFloat(settings.baseSalary) || 3480.76;
-        const hourlyRate = parseFloat(settings.hourlyRate) || 17.23;
-        const taxRate = parseFloat(settings.taxRate) || 27;
+        if (typeof window !== 'undefined' && window.app && typeof window.app.calculateSalaryStats === 'function') {
+            try {
+                const stats = window.app.calculateSalaryStats(monthStr);
+                return {
+                    text: `💰 **Stima Calcolo Stipendio (${monthStr}):**\n\n` +
+                          `• **Paga Base Mensile:** € ${stats.base.toFixed(2)}\n` +
+                          `• **Straordinari:** € ${(stats.extra25 + stats.extra50).toFixed(2)} (${stats.ot25.toFixed(1)}h al 25%, ${stats.ot50.toFixed(1)}h al 50%)\n` +
+                          `• **Indennità Trasferte:** € ${stats.allowance.toFixed(2)}\n` +
+                          `------------------------------------\n` +
+                          `• **Totale Lordo Stimato:** € ${stats.lordo.toFixed(2)}\n` +
+                          `• **INPS (9,19%):** − € ${stats.inps.toFixed(2)}\n` +
+                          `• **IRPEF netta del mese (cumulato annuo):** − € ${stats.irpef.toFixed(2)}\n` +
+                          `• **Addizionale regionale Lombardia:** − € ${stats.addizionali.toFixed(2)}\n` +
+                          `• **Totale Netto Stimato:** **€ ${stats.netto.toFixed(2)}**\n\n` +
+                          `*Stima con calcolo cumulato da gennaio (CCNL Metalmeccanici, non è il cedolino). Vedi il dettaglio nella sezione Stipendio.*`,
+                    action: {
+                        label: '💶 Apri Dettaglio Stipendio',
+                        type: 'navigate',
+                        view: 'salary'
+                    }
+                };
+            } catch (e) { /* ripiego sulla formula semplice qui sotto */ }
+        }
 
-        let otHours = 0;
+        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
+        const numOrZero = (v) => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+        const baseSalary = numOrZero(settings.baseSalary);
+        const hourlyRate = numOrZero(settings.hourlyRate);
+        const taxRate = numOrZero(settings.taxRate);
+
+        let ot25Hours = 0, ot50Hours = 0;
         let returnAllowances = 0;
         let overnightAllowances = 0;
         let foreignAllowances = 0;
 
         monthReports.forEach(r => {
-            const ot = parseFloat(r.overtime25 || 0) + parseFloat(r.overtime50 || 0) || parseFloat(r.overtime || 0);
-            otHours += ot;
+            const ot25 = parseFloat(r.overtime25 || 0);
+            const ot50 = parseFloat(r.overtime50 || 0);
+            if ((ot25 + ot50) > 0) { ot25Hours += ot25; ot50Hours += ot50; }
+            else ot25Hours += parseFloat(r.overtime || 0);
             if (r.type === 'trasferta_rientro') returnAllowances++;
             if (r.type === 'trasferta_notte') overnightAllowances++;
             if (r.type === 'trasferta_estero') foreignAllowances++;
         });
 
-        const otPay = otHours * (hourlyRate * 1.25);
-        const allowancesTotal = (returnAllowances * (settings.allowanceReturn || 30)) +
-                                (overnightAllowances * (settings.allowanceOvernight || 60)) +
-                                (foreignAllowances * (settings.allowanceForeign || 105));
+        const otPay = ot25Hours * (hourlyRate * 1.25) + ot50Hours * (hourlyRate * 1.50);
+        const allowancesTotal = (returnAllowances * numOrZero(settings.allowanceReturn)) +
+                                (overnightAllowances * numOrZero(settings.allowanceOvernight)) +
+                                (foreignAllowances * numOrZero(settings.allowanceForeign));
 
         const lordo = baseSalary + otPay + allowancesTotal;
         const netto = lordo * (1 - (taxRate / 100));
@@ -2354,7 +2385,7 @@ const AI = {
         return {
             text: `💰 **Stima Calcolo Stipendio (${monthStr}):**\n\n` +
                   `• **Paga Base Mensile:** € ${baseSalary.toFixed(2)}\n` +
-                  `• **Straordinari (${otHours.toFixed(1)}h):** € ${otPay.toFixed(2)}\n` +
+                  `• **Straordinari (${(ot25Hours + ot50Hours).toFixed(1)}h):** € ${otPay.toFixed(2)} (${ot25Hours.toFixed(1)}h al 25%, ${ot50Hours.toFixed(1)}h al 50%)\n` +
                   `• **Indennità Trasferte (${returnAllowances + overnightAllowances + foreignAllowances} gg):** € ${allowancesTotal.toFixed(2)}\n` +
                   `------------------------------------\n` +
                   `• **Totale Lordo Stimato:** € ${lordo.toFixed(2)}\n` +
@@ -5096,7 +5127,102 @@ ${emailBody}`
     }
 
     // Helper to calculate stats for a given month
-    calculateSalaryStats(monthStr) {
+    // --- Motore fiscale per il netto stimato (CCNL Metalmeccanici) ---
+    // Il CCNL non cambia le regole fiscali, che sono nazionali. Fonti
+    // verificate a dicembre 2026: TUIR art. 11 (scaglioni IRPEF) e art. 13
+    // (detrazione lavoro dipendente), L. 207/2024 (cuneo fiscale),
+    // D.L. 3/2020 (trattamento integrativo), INPS circ. 6/2026
+    // (contributi dipendente 9,19%), tabelle MEF per l'addizionale
+    // regionale Lombardia. Resta una STIMA, non il cedolino ufficiale:
+    // non sono modellati tredicesima, conguaglio di dicembre, detrazioni
+    // per carichi di famiglia (art. 12), oneri detraibili/deducibili,
+    // fondo pensione, fringe benefit e TFR. L'addizionale comunale non
+    // è inclusa perché l'aliquota del Comune non è nota.
+    // Aliquota INPS dipendente: 9,19% (per il metalmeccanico industria
+    // in aziende con CIG sarebbe 9,49%: 9,19% + 0,30% CIG).
+    _inpsRate() { return 0.0919; },
+
+    // IRPEF lorda annua su imponibile R. Scaglione intermedio: 35% nel
+    // 2025, 33% dal 2026 (L. 199/2025).
+    _irpefLordaAnnua(R, year) {
+        const midRate = year >= 2026 ? 0.33 : 0.35;
+        if (R <= 28000) return R * 0.23;
+        if (R <= 50000) return 6440 + (R - 28000) * midRate;
+        return 6440 + 22000 * midRate + (R - 50000) * 0.43;
+    },
+
+    // Detrazione per lavoro dipendente, TUIR art. 13 (identica 2025-2026).
+    // Attenzione: la formula di legge ha una discontinuità voluta — a
+    // R = 15.000 € vale 1.955 €, appena sopra salta a circa 3.100 € e poi
+    // decresce. Qui è implementata esattamente, senza "lisciarla".
+    _detrazioneLavoroDipendente(R) {
+        let d;
+        if (R <= 15000) d = 1955;
+        else if (R <= 28000) d = 1910 + 1190 * (28000 - R) / 13000;
+        else if (R <= 50000) d = 1910 * (50000 - R) / 22000;
+        else d = 0;
+        if (R > 25000 && R <= 35000) d += 65;
+        return d;
+    },
+
+    // Cuneo fiscale L. 207/2024: ulteriore detrazione IRPEF annua.
+    _cuneoDetrazione(R) {
+        if (R > 20000 && R <= 32000) return 1000;
+        if (R > 32000 && R <= 40000) return 1000 * (40000 - R) / 8000;
+        return 0;
+    },
+
+    // Cuneo fiscale L. 207/2024: somma esente annua (voce netta non
+    // tassata) per redditi fino a 20.000 €.
+    _cuneoSommaEsente(R) {
+        if (R <= 8500) return Math.min(0.071 * R, 603.50);
+        if (R <= 15000) return Math.min(0.053 * R, 795);
+        if (R <= 20000) return Math.min(0.048 * R, 960);
+        return 0;
+    },
+
+    // Addizionale regionale Lombardia (aliquote progressive, tabelle MEF).
+    _addizionaleRegionaleLombardia(R) {
+        return Math.min(R, 15000) * 0.0123
+            + Math.max(0, Math.min(R, 28000) - 15000) * 0.0158
+            + Math.max(0, Math.min(R, 50000) - 28000) * 0.0172
+            + Math.max(0, R - 50000) * 0.0173;
+    },
+
+    // IRPEF netta cumulata e voci nette fino al mese `upto` (1..12) di
+    // `year`, con il metodo del sostituto d'imposta (DPR 600/1973
+    // art. 23): imponibili sommati da gennaio, imposta calcolata sul
+    // reddito annuo previsto (cumulato x 12 / mesi trascorsi), detrazioni
+    // rapportate ai mesi trascorsi, conguaglio implicito dei mesi prima.
+    // `monthTaxables` è l'array degli imponibili mensili (gen..dic).
+    _fiscoCumulato(monthTaxables, upto, year) {
+        if (upto <= 0) return { irpefNetta: 0, detrazioni: 0, sommaEsente: 0, trattamento: 0, addizionali: 0 };
+        const cumTaxable = monthTaxables.slice(0, upto).reduce((s, x) => s + x, 0);
+        const redditoAnnuoPrevisto = cumTaxable * 12 / upto;
+        const irpefLordaAnnua = this._irpefLordaAnnua(redditoAnnuoPrevisto, year);
+        const irpefLordaCum = irpefLordaAnnua / 12 * upto;
+        const detrAnnua = this._detrazioneLavoroDipendente(redditoAnnuoPrevisto);
+        // Le detrazioni non possono superare l'imposta lorda dovuta.
+        const detrCum = Math.min(detrAnnua / 12 * upto, irpefLordaCum);
+        const cuneoDetrAnnua = this._cuneoDetrazione(redditoAnnuoPrevisto);
+        const cuneoDetrCum = Math.min(cuneoDetrAnnua / 12 * upto, Math.max(0, irpefLordaCum - detrCum));
+        const irpefNetta = Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum);
+        const sommaEsente = this._cuneoSommaEsente(redditoAnnuoPrevisto) / 12 * upto;
+        // Trattamento integrativo (max 100 €/mese): reddito previsto fino a
+        // 15.000 € e solo se l'imposta lorda supera la detrazione - 75 €.
+        // Sopra i 15.000 € servirebbero le detrazioni per carichi/spese,
+        // che l'app non conosce: in quel caso vale 0.
+        let trattamento = 0;
+        if (redditoAnnuoPrevisto <= 15000 && irpefLordaAnnua > detrAnnua - 75) {
+            trattamento = 100 * upto;
+        }
+        const addizionali = this._addizionaleRegionaleLombardia(redditoAnnuoPrevisto) / 12 * upto;
+        return { irpefNetta, detrazioni: detrCum + cuneoDetrCum, sommaEsente, trattamento, addizionali };
+    },
+
+    // Lordo e voci di un singolo mese (base + straordinari + indennità).
+    // Usato dal calcolo del netto anche per i mesi precedenti (cumulato).
+    _salaryMonthParts(monthStr) {
         const settings = Store.getSettings(monthStr);
         const reports = Store.getReports().filter(r => r.date.startsWith(monthStr));
 
@@ -5128,7 +5254,6 @@ ${emailBody}`
             ot50 += o50;
         });
 
-        // CALCULATION ENGINE
         const base = settings.baseSalary;
         const rate = settings.hourlyRate;
 
@@ -5143,40 +5268,62 @@ ${emailBody}`
 
         const lordo = base + extra25 + extra50 + allowance;
 
-        // NETTO ESTIMATION
-        const inps = lordo * 0.0919;
-        const taxable = lordo - inps;
+        return {
+            settings, daysWorked, totalHours, ot25, ot50,
+            base, extra25, extra50,
+            allowance, allowanceReturnTotal, allowanceOvernightTotal, allowanceForeignTotal,
+            lordo
+        };
+    },
 
-        // IRPEF (Monthly Brackets Approx)
-        let irpef = 0;
-        if (taxable <= 2333) {
-            irpef = taxable * 0.23;
-        } else if (taxable <= 4166) {
-            irpef = (2333 * 0.23) + ((taxable - 2333) * 0.35);
-        } else {
-            irpef = (2333 * 0.23) + ((4166 - 2333) * 0.35) + ((taxable - 4166) * 0.43);
+    calculateSalaryStats(monthStr) {
+        if (!/^\d{4}-\d{2}$/.test(monthStr || '')) monthStr = new Date().toISOString().slice(0, 7);
+        const year = parseInt(monthStr.split('-')[0], 10);
+        const monthNum = parseInt(monthStr.split('-')[1], 10);
+        const parts = this._salaryMonthParts(monthStr);
+
+        // NETTO con metodo cumulativo: imponibili da gennaio al mese
+        // corrente (lordi già salvati dell'utente), IRPEF e detrazioni
+        // sul reddito annuo previsto, meno quanto già trattenuto nei
+        // mesi precedenti. Con paga a zero il netto è zero: le detrazioni
+        // non possono superare l'imposta dovuta (niente più 250 € fissi).
+        const monthTaxables = [];
+        for (let m = 1; m <= monthNum; m++) {
+            const key = `${year}-${String(m).padStart(2, '0')}`;
+            const lordoM = (m === monthNum) ? parts.lordo : this._salaryMonthParts(key).lordo;
+            monthTaxables.push((lordoM - lordoM * this._inpsRate()));
         }
-
-        // Deductions
-        const deductions = Math.max(0, 150 - ((taxable - 2000) * 0.05));
-        const addizionali = taxable * 0.02;
-        const netto = taxable - irpef - addizionali + deductions;
+        const cur = this._fiscoCumulato(monthTaxables, monthNum, year);
+        const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year);
+        const inps = parts.lordo * this._inpsRate();
+        const irpef = Math.max(0, cur.irpefNetta - prev.irpefNetta);
+        const detrazioni = Math.max(0, cur.detrazioni - prev.detrazioni);
+        const addizionali = Math.max(0, cur.addizionali - prev.addizionali);
+        const sommaEsente = Math.max(0, cur.sommaEsente - prev.sommaEsente);
+        const trattamentoIntegrativo = Math.max(0, cur.trattamento - prev.trattamento);
+        const netto = Math.max(0, parts.lordo - inps - irpef - addizionali + sommaEsente + trattamentoIntegrativo);
 
         return {
             month: monthStr,
-            daysWorked,
-            ot25,
-            ot50,
-            base,
-            extra25,
-            extra50,
-            allowance,
-            allowanceReturnTotal,
-            allowanceOvernightTotal,
-            allowanceForeignTotal,
-            lordo,
+            daysWorked: parts.daysWorked,
+            ot25: parts.ot25,
+            ot50: parts.ot50,
+            base: parts.base,
+            extra25: parts.extra25,
+            extra50: parts.extra50,
+            allowance: parts.allowance,
+            allowanceReturnTotal: parts.allowanceReturnTotal,
+            allowanceOvernightTotal: parts.allowanceOvernightTotal,
+            allowanceForeignTotal: parts.allowanceForeignTotal,
+            lordo: parts.lordo,
             netto,
-            settings
+            inps,
+            irpef,
+            detrazioni,
+            addizionali,
+            sommaEsente,
+            trattamentoIntegrativo,
+            settings: parts.settings
         };
     }
 
@@ -5236,10 +5383,18 @@ ${emailBody}`
                 </div>
 
                 <div class="card" style="background: linear-gradient(135deg, rgba(30,41,59,1) 0%, rgba(15,23,42,1) 100%); border:1px solid var(--primary-dim);">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span>NETTO STIMATO <small style="display:block; font-size:0.7rem; color:#aaa; font-weight:normal;">(CCNL Met. + Coniuge)</small></span>
+                    <h4 style="border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:5px; margin-bottom:10px;">Dettaglio Netto (stima CCNL Metalmeccanici)</h4>
+                    <div class="data-row"><span>INPS dipendente (9,19%)</span> <span>− € ${this.formatMoney(stats.inps)}</span></div>
+                    <div class="data-row"><span>IRPEF netta del mese (cumulato annuo)</span> <span>− € ${this.formatMoney(stats.irpef)}</span></div>
+                    ${stats.detrazioni > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">di cui detrazioni applicate</span> <span>€ ${this.formatMoney(stats.detrazioni)}</span></div>` : ''}
+                    <div class="data-row"><span>Addizionale regionale Lombardia</span> <span>− € ${this.formatMoney(stats.addizionali)}</span></div>
+                    ${stats.sommaEsente > 0 ? `<div class="data-row"><span>Somma esente cuneo fiscale</span> <span>+ € ${this.formatMoney(stats.sommaEsente)}</span></div>` : ''}
+                    ${stats.trattamentoIntegrativo > 0 ? `<div class="data-row"><span>Trattamento integrativo</span> <span>+ € ${this.formatMoney(stats.trattamentoIntegrativo)}</span></div>` : ''}
+                    <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid rgba(255,255,255,0.1); margin-top:5px; padding-top:8px;">
+                        <span>NETTO STIMATO</span>
                         <strong class="text-gold" style="font-size:1.5rem;">€ ${this.formatMoney(stats.netto)}</strong>
                     </div>
+                    <div style="font-size:0.72rem; color:#aaa; margin-top:6px;">Stima, non è il cedolino: IRPEF e detrazioni sono calcolate sul lordo cumulato da gennaio. Non include tredicesima, conguaglio, detrazioni per familiari a carico, oneri detraibili e addizionale comunale (aliquota del Comune non impostata).</div>
                 </div>
             `;
 
