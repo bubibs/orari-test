@@ -1047,8 +1047,10 @@ const Store = {
     // L'utente primario (Fabio Sandrini) mantiene le chiavi originali senza modifiche,
     // garantendo al 100% il recupero immediato di tutti i dati storici e cloud già memorizzati.
     // I nuovi utenti ricevono un namespace dedicato e isolato (es. tecnosistem_reports_user_abc).
+    // Eccezione: la rubrica e' condivisa, tutti usano la stessa chiave contatti.
     getUserKey(key) {
         if (key === this.KEYS.DAILY_QUOTE) return key;
+        if (key === this.KEYS.CONTACTS) return key; // Rubrica condivisa per tutti
 
         const user = window.Auth ? window.Auth.getCurrentUser() : null;
         if (!user || user.isPrimary) {
@@ -1221,6 +1223,38 @@ const Store = {
                 console.error("Settings migration error", e);
             }
         }
+
+        // Migrazione rubrica condivisa: unisci nella chiave condivisa i contatti
+        // rimasti nei vecchi namespace per-utente (tecnosistem_contacts_<id>).
+        // Le vecchie chiavi restano intatte come backup e non vengono piu' lette.
+        try {
+            const sharedRaw = localStorage.getItem(this.KEYS.CONTACTS);
+            const sharedList = sharedRaw ? JSON.parse(sharedRaw) : [];
+            const byId = new Map();
+            (Array.isArray(sharedList) ? sharedList : []).forEach(c => {
+                if (c && c.id !== undefined && c.id !== null) byId.set(String(c.id), c);
+            });
+            let added = 0;
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.indexOf(this.KEYS.CONTACTS + '_') === 0) {
+                    try {
+                        const arr = JSON.parse(localStorage.getItem(k) || '[]');
+                        (Array.isArray(arr) ? arr : []).forEach(c => {
+                            if (c && c.id !== undefined && c.id !== null && !byId.has(String(c.id))) {
+                                byId.set(String(c.id), c);
+                                added++;
+                            }
+                        });
+                    } catch (e) { /* chiave illeggibile: ignorata */ }
+                }
+            }
+            if (added > 0) {
+                localStorage.setItem(this.KEYS.CONTACTS, JSON.stringify(Array.from(byId.values())));
+            }
+        } catch (e) {
+            console.error('Migrazione rubrica condivisa:', e);
+        }
     },
 
     // Defaults
@@ -1241,6 +1275,21 @@ const Store = {
         const userKey = this.getUserKey(key);
         localStorage.setItem(userKey, JSON.stringify(value));
         window.dispatchEvent(new CustomEvent('store-update', { detail: { key, userKey, value } }));
+    },
+
+    // Un report appartiene all'utente corrente se il suo userId (o user/userid)
+    // o la sua userEmail corrispondono. I report storici senza proprietario
+    // sono dell'utente primario (unico utente prima del multi-tenant).
+    // Senza utente loggato non si filtra (comportamento invariato).
+    _isOwnReport(r, user) {
+        if (!r) return false;
+        if (!user) return true;
+        const rUserId = r.userId || r.user || r.userid;
+        const rEmail = r.userEmail || r.useremail;
+        if (!rUserId && !rEmail) return !!user.isPrimary;
+        if (rUserId && String(rUserId) === String(user.id)) return true;
+        if (rEmail && user.email && String(rEmail).toLowerCase() === String(user.email).toLowerCase()) return true;
+        return false;
     },
 
     mergeCloudData(cloudData) {
@@ -1293,15 +1342,9 @@ const Store = {
             }
         }
 
-        // 2. Contacts (Merge by ID, filtrati per utente se non primario)
+        // 2. Contacts (Merge by ID, rubrica condivisa: tutti vedono tutti i contatti)
         if (cloudData.contacts) {
-            let contactsList = cloudData.contacts;
-            if (!isPrimary && user) {
-                // Per gli altri utenti: prendi solo i contatti salvati con il loro userId
-                contactsList = contactsList.filter(c => 
-                    c.userid && String(c.userid) === String(user.id)
-                );
-            }
+            const contactsList = cloudData.contacts;
 
             const local = this.getContacts();
             const cloud = contactsList.map(c => ({
@@ -1323,21 +1366,13 @@ const Store = {
         }
 
         // 3. Reports (Merge by ID con partizionamento multi-tenant)
+        // Ogni utente, amministratore compreso, riceve solo i propri report.
         if (cloudData.reports) {
-            let reportsList = cloudData.reports;
+            const reportsList = cloudData.reports.filter(r => this._isOwnReport(r, user));
 
-            if (!isPrimary && user) {
-                // Gli altri utenti vedono ESCLUSIVAMENTE i propri report
-                reportsList = reportsList.filter(r => {
-                    const rUserId = r.userid || r.user || r.userId;
-                    const rEmail = r.useremail || r.userEmail;
-                    return (rUserId && String(rUserId) === String(user.id)) ||
-                           (rEmail && String(rEmail).toLowerCase() === String(user.email).toLowerCase());
-                });
-            }
-            // Se isPrimary (Fabio Sandrini): recupera TUTTI i report esistenti e salvati!
-
-            const local = this.getReports();
+            // Lista grezza (non filtrata): merge e salvataggi non devono mai
+            // cancellare dallo storage locale i report di altri utenti.
+            const local = this.get(this.KEYS.REPORTS) || [];
             const cloud = reportsList.map(r => {
                 const parseNum = (v) => {
                     if (v === undefined || v === null || v === '') return 0;
@@ -1416,9 +1451,13 @@ const Store = {
         this.set(this.KEYS.CONTACTS, contacts);
     },
 
-    // Reports
+    // Reports: ogni utente vede solo i propri (amministratore compreso).
+    // I report altrui gia' presenti nello storage locale restano invisibili.
     getReports() {
-        return this.get(this.KEYS.REPORTS) || [];
+        const reports = this.get(this.KEYS.REPORTS) || [];
+        const user = window.Auth ? window.Auth.getCurrentUser() : null;
+        if (!user) return reports;
+        return reports.filter(r => this._isOwnReport(r, user));
     },
 
     addReport(report) {
@@ -1428,7 +1467,8 @@ const Store = {
             report.userName = user.name;
             report.userEmail = user.email;
         }
-        const reports = this.getReports();
+        // Lista grezza: l'aggiunta non tocca i report altrui gia' in storage.
+        const reports = this.get(this.KEYS.REPORTS) || [];
         report.id = report.id || Date.now().toString();
         report.synced = false;
         reports.unshift(report); // Newest first
@@ -1442,13 +1482,21 @@ const Store = {
             updatedReport.userName = user.name;
             updatedReport.userEmail = user.email;
         }
-        const reports = this.getReports().map(r => r.id === updatedReport.id ? updatedReport : r);
-        this.set(this.KEYS.REPORTS, reports);
+        // Lista grezza: non si modifica mai il report di un altro utente.
+        const reports = this.get(this.KEYS.REPORTS) || [];
+        const existing = reports.find(r => r.id === updatedReport.id);
+        if (existing && user && !this._isOwnReport(existing, user)) return;
+        const next = reports.map(r => r.id === updatedReport.id ? updatedReport : r);
+        this.set(this.KEYS.REPORTS, next);
     },
 
     deleteReport(id) {
-        const reports = this.getReports().filter(r => r.id !== id);
-        this.set(this.KEYS.REPORTS, reports);
+        // Lista grezza: si cancella solo un proprio report, mai quello altrui.
+        const user = window.Auth ? window.Auth.getCurrentUser() : null;
+        const reports = this.get(this.KEYS.REPORTS) || [];
+        const existing = reports.find(r => r.id === id);
+        if (existing && user && !this._isOwnReport(existing, user)) return;
+        this.set(this.KEYS.REPORTS, reports.filter(r => r.id !== id));
     }
 };
 
