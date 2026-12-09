@@ -137,40 +137,70 @@ function getData(params) {
     }
   }
 
-  // 3. Settings (Month Specific)
+  // 3. Settings (per utente, per mese)
+  // Ogni riga e' identificata da (user, month). Le righe storiche senza
+  // utente appartengono all'utente primario (era l'unico utente prima del
+  // multi-tenant). La risposta restituisce SOLO le impostazioni dell'utente
+  // che richiede (mappa piatta mese -> valori) + settingsPerUser:true:
+  // il client nuovo le applica per-utente a chiunque, il client vecchio
+  // continua a funzionare (per il primario la mappa e' identica a prima).
+  // ATTENZIONE: questo file va copiato nell'editor Apps Script e ridistribuito
+  // (nuova versione) insieme al merge del client: finche' gira il backend
+  // vecchio, le impostazioni restano globali per mese.
+  const sheetUsersForSettings = getOrCreateSheet(ss, SHEET_USERS);
+  const dataUsersForSettings = sheetUsersForSettings.getDataRange().getValues();
+  let primaryUserId = '';
+  if (dataUsersForSettings && dataUsersForSettings.length > 1) {
+    const headersU = dataUsersForSettings[0];
+    const idIdx = headersU.indexOf('id');
+    const primIdx = headersU.indexOf('isPrimary');
+    for (let i = 1; i < dataUsersForSettings.length; i++) {
+      const r = dataUsersForSettings[i];
+      if (primIdx > -1 && (r[primIdx] === true || String(r[primIdx]).toLowerCase() === 'true')) {
+        primaryUserId = String(r[idIdx] || '');
+        break;
+      }
+    }
+  }
+
   const sheetSettings = getOrCreateSheet(ss, SHEET_SETTINGS);
   const settingsRange = sheetSettings.getDataRange();
   const valuesSettings = settingsRange.getValues();
   const displaySettings = settingsRange.getDisplayValues();
-  
-  let settingsMap = {};
+
+  let settingsByUser = {};
   if (valuesSettings && valuesSettings.length > 1) {
     const headersSettings = valuesSettings.shift();
     displaySettings.shift();
-    
+
     if (headersSettings && headersSettings.length > 0) {
         const numericFields = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
+        const userCol = headersSettings.indexOf('user');
 
         valuesSettings.forEach((row, rowIndex) => {
             let s = {};
             headersSettings.forEach((h, i) => s[h] = row[i]);
-            
+
             if (s.month) {
                Object.keys(s).forEach(k => {
                    if (numericFields.includes(k)) {
                        let dVal = displaySettings[rowIndex][headersSettings.indexOf(k)];
-                       let n = parseFloat(dVal.replace(/[^-0-9,.]/g, '').replace(',', '.'));
+                       let n = parseFloat(String(dVal).replace(/[^-0-9,.]/g, '').replace(',', '.'));
                        s[k] = isNaN(n) ? (parseFloat(s[k]) || 0) : n;
                    }
                });
-               settingsMap[s.month] = s;
+               delete s.user;
+               // Riga storica senza utente -> utente primario.
+               const rowUser = (userCol > -1 && row[userCol]) ? String(row[userCol]) : primaryUserId;
+               if (!settingsByUser[rowUser]) settingsByUser[rowUser] = {};
+               settingsByUser[rowUser][s.month] = s;
             }
         });
     }
   }
 
-  // AUTO-INJECT DEFAULTS IF MISSING
-  if (!settingsMap['default']) {
+  // AUTO-INJECT DEFAULTS IF MISSING (sotto l'utente primario)
+  if (primaryUserId && (!settingsByUser[primaryUserId] || !settingsByUser[primaryUserId]['default'])) {
       const defaultSettings = {
           month: 'default',
           baseSalary: 3480.76,
@@ -180,23 +210,24 @@ function getData(params) {
           allowanceForeign: 105.00,
           taxRate: 27
       };
-      
+
       const sheet = getOrCreateSheet(ss, SHEET_SETTINGS);
-      const headers = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
+      const headers = ['user', 'month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
       ensureHeaders(sheet, headers);
-      
-      const row = [
-          defaultSettings.month,
-          defaultSettings.baseSalary,
-          defaultSettings.hourlyRate,
-          defaultSettings.allowanceReturn,
-          defaultSettings.allowanceOvernight,
-          defaultSettings.allowanceForeign,
-          defaultSettings.taxRate
-      ];
+
+      const heads = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+      const rowObj = { user: primaryUserId, month: 'default', baseSalary: 3480.76, hourlyRate: 17.23, allowanceReturn: 30.00, allowanceOvernight: 60.00, allowanceForeign: 105.00, taxRate: 27 };
+      const row = heads.map(h => rowObj[h] !== undefined ? rowObj[h] : '');
       sheet.appendRow(row);
-      settingsMap['default'] = defaultSettings;
+      if (!settingsByUser[primaryUserId]) settingsByUser[primaryUserId] = {};
+      settingsByUser[primaryUserId]['default'] = defaultSettings;
   }
+
+  // Mappa piatta (mese -> valori) SOLO dell'utente che richiede.
+  // Senza userId (chiamate di servizio/test) si restituisce la mappa del
+  // primario, come faceva il backend storico.
+  const requesterId = userId || primaryUserId;
+  let settingsMap = (requesterId && settingsByUser[requesterId]) ? settingsByUser[requesterId] : {};
 
   // 4. Users
   const sheetUsers = getOrCreateSheet(ss, SHEET_USERS);
@@ -218,6 +249,7 @@ function getData(params) {
     reports: reports,
     contacts: contacts,
     settings: settingsMap,
+    settingsPerUser: true,
     users: users,
     quote: quote
   })).setMimeType(ContentService.MimeType.JSON);
@@ -337,35 +369,54 @@ function deleteContact(params) {
 function saveSettings(params) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = getOrCreateSheet(ss, SHEET_SETTINGS);
-    
-    const headers = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
+
+    // Le impostazioni sono per (utente, mese): la colonna 'user' viene
+    // aggiunta in coda se manca (le righe storiche non ce l'hanno).
+    // Le colonne sono lette per nome, non per posizione, cosi' l'ordine
+    // esistente del foglio non conta.
+    const headers = ['user', 'month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
     ensureHeaders(sheet, headers);
-    
+
     const data = sheet.getDataRange().getValues();
-    let rowIndex = data.findIndex(r => r[0] == params.month);
-    
+    const heads = data.length > 0 ? data[0] : headers;
+    const col = (name) => heads.indexOf(name);
+    const userKey = String(params.userId || params.user || params.userEmail || '');
+    const monthKey = String(params.month || '');
+
+    let rowIndex = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (col('user') > -1 && col('month') > -1 &&
+          String(data[i][col('user')] || '') === userKey &&
+          String(data[i][col('month')] || '') === monthKey) {
+        rowIndex = i;
+        break;
+      }
+    }
+
     const parseNum = (v) => {
         if (v === undefined || v === null || v === '') return 0;
         let n = parseFloat(String(v).replace(',', '.'));
         return isNaN(n) ? 0 : n;
     };
 
-    const row = [
-        params.month,
-        parseNum(params.baseSalary),
-        parseNum(params.hourlyRate),
-        parseNum(params.allowanceReturn),
-        parseNum(params.allowanceOvernight),
-        parseNum(params.allowanceForeign),
-        parseNum(params.taxRate)
-    ];
+    const values = {
+      user: userKey,
+      month: monthKey,
+      baseSalary: parseNum(params.baseSalary),
+      hourlyRate: parseNum(params.hourlyRate),
+      allowanceReturn: parseNum(params.allowanceReturn),
+      allowanceOvernight: parseNum(params.allowanceOvernight),
+      allowanceForeign: parseNum(params.allowanceForeign),
+      taxRate: parseNum(params.taxRate)
+    };
+    const row = heads.map(h => values[h] !== undefined ? values[h] : '');
 
     if (rowIndex > -1) {
         sheet.getRange(rowIndex + 1, 1, 1, row.length).setValues([row]);
     } else {
         sheet.appendRow(row);
     }
-    
+
     return ContentService.createTextOutput(JSON.stringify({success:true})).setMimeType(ContentService.MimeType.JSON);
 }
 

@@ -1092,6 +1092,13 @@ class App {
 
         if (cloudData) {
             Store.mergeCloudData(cloudData);
+
+            // Se il backend ora distingue gli utenti e c'erano impostazioni
+            // stipendio salvate solo in locale, caricale sul cloud.
+            if (Store.supportsPerUserSettings() && Store.hasPendingSettings()) {
+                this.flushPendingSettings();
+            }
+
             this.showToast('Dati Cloud scaricati');
 
             if (this.currentView === 'contacts') this.renderContacts();
@@ -1106,6 +1113,19 @@ class App {
 
         if (btn) btn.classList.remove('syncing');
         this.updateCloudStatus();
+    }
+
+    // Carica sul cloud tutte le impostazioni stipendio locali in sospeso
+    // (una riga per mese + 'default'), associate all'utente corrente.
+    // Da chiamare solo quando il backend distingue gli utenti.
+    flushPendingSettings() {
+        const all = Store.getAllSettingsRaw ? Store.getAllSettingsRaw() : {};
+        Object.keys(all).forEach(m => {
+            if ((m === 'default' || /^\d{4}-\d{2}$/.test(m)) && all[m] && typeof all[m] === 'object') {
+                API._post('saveSettings', { month: m, ...all[m] });
+            }
+        });
+        Store.clearPendingSettings();
     }
 
     updateCloudStatus(forceState) {
@@ -2074,21 +2094,23 @@ ${emailBody}`
         const currentMonth = document.getElementById('salary-month').value || new Date().toISOString().slice(0, 7);
         Store.saveSettings(settings, currentMonth); // Save to specific month!
 
-        // Sync settings to cloud (as requested "salvarli sul cloud")
-        // We'll pass the month as context if the API supports it, or just the whole settings blob?
-        // Current API.saveSettings likely expects the object. 
-        // We should probably update API to handle month-specific settings, 
-        // OR just save the "current view's" settings as general settings?
-        // User said: "conviene salvarli sul cloud".
-        // Let's modify the API.saveSettings to accept the whole blob or month. 
-        // For now, I will assume we send the *current month's* settings as the active ones, 
-        // or potentially a new endpoint. 
-        // Given constraints, I'll send it as generic settings for now to ensure at least some backup.
-        API._post('saveSettings', { month: currentMonth, ...settings });
+        // Salvataggio sul cloud SEMPRE associato all'utente (API._post inietta
+        // userId/userEmail nel payload) e al mese. MA il backend cloud attuale
+        // salva le impostazioni per mese, senza utente: inviarle ora
+        // sovrascriverebbe la riga di un altro utente. L'upload avviene solo
+        // se il backend dichiara settingsPerUser (nuovo Apps Script);
+        // altrimenti salvo solo in locale e marco l'upload in sospeso, che
+        // verra' recuperato dal prossimo sync quando il backend sara' aggiornato.
+        if (Store.supportsPerUserSettings()) {
+            API._post('saveSettings', { month: currentMonth, ...settings });
+            this.showToast(`Impostazioni salvate per ${currentMonth}`);
+        } else {
+            Store.markSettingsPending();
+            this.showToast(`Impostazioni salvate per ${currentMonth} (solo su questo dispositivo per ora)`);
+        }
 
         this.toggleSettings();
         this.renderSalary(currentMonth);
-        this.showToast(`Impostazioni salvate per ${currentMonth}`);
     }
 
     // Helper to calculate stats for a given month
@@ -2669,7 +2691,7 @@ ${emailBody}`
         container.appendChild(modalDiv);
     }
 
-    handleSaveOnboardingSalary(e) {
+    async handleSaveOnboardingSalary(e) {
         e.preventDefault();
         const baseSalary = parseFloat(document.getElementById('onb-base-salary')?.value) || 0;
         const hourlyRate = parseFloat(document.getElementById('onb-hourly-rate')?.value) || 0;
@@ -2692,8 +2714,24 @@ ${emailBody}`
         Store.saveSettings(newSettings, currentMonth);
 
         document.getElementById('salary-onboarding-modal-overlay')?.remove();
-        this.showToast('Parametri stipendio configurati con successo!', 'success');
-        this.sync();
+
+        // I valori inseriti all'iscrizione devono finire SEMPRE sul cloud,
+        // associati a questo utente. Prima sincronizzazione: serve a capire
+        // se il backend cloud distingue gli utenti (settingsPerUser).
+        // Se si', carico subito 'default' e mese corrente (API._post inietta
+        // userId nel payload); se no, salvo solo in locale e marco l'upload
+        // in sospeso: verra' recuperato dal prossimo sync dopo l'aggiornamento
+        // del backend, senza che l'utente debba reinserire nulla.
+        await this.sync();
+        if (Store.supportsPerUserSettings()) {
+            API._post('saveSettings', { month: 'default', ...newSettings });
+            API._post('saveSettings', { month: currentMonth, ...newSettings });
+            Store.clearPendingSettings();
+            this.showToast('Parametri stipendio configurati e salvati sul cloud!', 'success');
+        } else {
+            Store.markSettingsPending();
+            this.showToast('Parametri stipendio configurati (solo su questo dispositivo per ora)', 'success');
+        }
     }
 
     async confirmDeleteUser(userId, userName) {

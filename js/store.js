@@ -5,7 +5,8 @@ export const Store = {
         CONTACTS: 'tecnosistem_contacts',
         REPORTS: 'tecnosistem_reports',
         DAILY_QUOTE: 'tecnosistem_quote',
-        QUEUE: 'tecnosistem_sync_queue'
+        QUEUE: 'tecnosistem_sync_queue',
+        SETTINGS_PENDING: 'tecnosistem_settings_pending'
     },
 
     // Calcola la chiave di storage specifica per l'utente loggato.
@@ -73,13 +74,27 @@ export const Store = {
         return key;
     },
 
-    // --- Settings (Month-Specific) ---
+    // --- Settings (Month-Specific, per-utente) ---
+    // Regola di risoluzione: per il mese M vale l'ultimo mese esplicito <= M;
+    // se non c'e' nessun mese esplicito <= M, vale 'default'; altrimenti i
+    // valori di base dell'utente. Un cambio di paga per il mese M vale quindi
+    // per M e per i mesi successivi, MAI per i mesi precedenti.
     getSettings(monthStr = 'default') {
-        const allSettings = this.get(this.KEYS.SETTINGS) || {};
+        const allSettings = this._getSettingsMap();
         const normMonth = this.normalizeMonthKey(monthStr);
 
-        // 1. Try specific month (normalized or raw)
+        // 1. Mese esplicito: il mese stesso, altrimenti l'ultimo mese
+        // esplicito precedente (confronto lessicografico YYYY-MM).
         let settings = allSettings[normMonth] || allSettings[monthStr];
+        if (!settings && normMonth && /^\d{4}-\d{2}$/.test(normMonth)) {
+            let best = null;
+            Object.keys(allSettings).forEach(k => {
+                if (/^\d{4}-\d{2}$/.test(k) && k <= normMonth && (best === null || k > best)) {
+                    best = k;
+                }
+            });
+            if (best) settings = allSettings[best];
+        }
 
         // 2. Try 'default' if month not found
         if (!settings && allSettings['default']) {
@@ -133,10 +148,57 @@ export const Store = {
     },
 
     saveSettings(settings, monthStr = 'default') {
-        const allSettings = this.get(this.KEYS.SETTINGS) || {};
+        const allSettings = this._getSettingsMap();
         const normMonth = this.normalizeMonthKey(monthStr);
         allSettings[normMonth] = settings;
         this.set(this.KEYS.SETTINGS, allSettings);
+    },
+
+    // Mappa mese -> valori delle impostazioni locali. get() restituisce []
+    // quando non c'e' nulla in storage: un array non puo' tenere chiavi mese
+    // (JSON.stringify le perderebbe), quindi si normalizza a {}.
+    _getSettingsMap() {
+        const raw = this.get(this.KEYS.SETTINGS);
+        return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    },
+
+    // Il backend cloud distingue le impostazioni per utente solo se
+    // getData risponde con settingsPerUser:true (nuovo Apps Script).
+    // Con il backend vecchio le impostazioni sono globali per mese, senza
+    // utente: inviarle sovrascriverebbe la riga di un altro utente.
+    supportsPerUserSettings() {
+        return !!this._cloudSettingsPerUser;
+    },
+
+    // Tutte le impostazioni locali (mese -> valori), per l'upload in sospeso.
+    getAllSettingsRaw() {
+        return this._getSettingsMap();
+    },
+
+    // Upload in sospeso: vero quando le impostazioni sono state salvate solo
+    // in locale perche' il backend non distingue ancora gli utenti.
+    hasPendingSettings() {
+        try {
+            return localStorage.getItem(this.getUserKey(this.KEYS.SETTINGS_PENDING)) === '1';
+        } catch (e) {
+            return false;
+        }
+    },
+
+    markSettingsPending() {
+        try {
+            localStorage.setItem(this.getUserKey(this.KEYS.SETTINGS_PENDING), '1');
+        } catch (e) {
+            console.warn('markSettingsPending failed', e);
+        }
+    },
+
+    clearPendingSettings() {
+        try {
+            localStorage.removeItem(this.getUserKey(this.KEYS.SETTINGS_PENDING));
+        } catch (e) {
+            console.warn('clearPendingSettings failed', e);
+        }
     },
 
     init() {
@@ -257,6 +319,26 @@ export const Store = {
         return false;
     },
 
+    // Estrae la mappa mese -> valori delle impostazioni DELL'UTENTE CORRENTE
+    // dalla risposta cloud. Il backend nuovo restituisce le impostazioni gia'
+    // filtrate per l'utente (mappa piatta mese -> valori); se invece arriva
+    // la mappa raggruppata per utente, prende solo la voce dell'utente.
+    // Restituisce null se non c'e' nessuna impostazione per questo utente.
+    _extractOwnSettingsMap(settings, user) {
+        if (!settings || typeof settings !== 'object') return null;
+        if (user && user.id && settings[user.id] && typeof settings[user.id] === 'object') {
+            return settings[user.id];
+        }
+        const keys = Object.keys(settings);
+        const looksGrouped = keys.length > 0 && keys.every(k =>
+            k !== 'default' && !/^\d{4}-\d{2}$/.test(k) &&
+            settings[k] && typeof settings[k] === 'object' &&
+            Object.keys(settings[k]).some(mk => mk === 'default' || /^\d{4}-\d{2}$/.test(mk))
+        );
+        if (looksGrouped) return {};
+        return settings;
+    },
+
     mergeCloudData(cloudData) {
         if (!cloudData) return;
 
@@ -274,10 +356,45 @@ export const Store = {
             this.set(this.KEYS.DAILY_QUOTE, cloudData.quote);
         }
 
-        // 1. Settings (Cloud wins per utente primario, o personalizzati)
-        if (cloudData.settings && Object.keys(cloudData.settings).length > 0) {
-            if (isPrimary) {
-                const current = this.get(this.KEYS.SETTINGS) || {};
+        // 1. Settings (per-utente, dal cloud)
+        // Il backend nuovo dichiara settingsPerUser:true e restituisce SOLO
+        // le impostazioni dell'utente che richiede (mappa mese -> valori,
+        // oppure mappa utente -> mappa mese). Solo allora il cloud e'
+        // per-utente e sicuro da applicare a chiunque, primario compreso.
+        // Con il backend vecchio (niente settingsPerUser) le impostazioni
+        // sono globali per mese, senza utente: le applica solo l'utente
+        // primario (comportamento storico: sono le sue); gli altri utenti
+        // le ignorano, altrimenti vedrebbero i valori di qualcun altro.
+        if (cloudData.settingsPerUser === true) {
+            this._cloudSettingsPerUser = true;
+            const myMap = this._extractOwnSettingsMap(cloudData.settings, user);
+            if (myMap && Object.keys(myMap).length > 0) {
+                const current = this._getSettingsMap();
+                const cleanSettings = { ...current };
+                Object.entries(myMap).forEach(([rawKey, val]) => {
+                    if (!val || typeof val !== 'object') return;
+                    const normKey = this.normalizeMonthKey(rawKey, val);
+                    const parsedVal = {};
+                    Object.keys(val).forEach(k => {
+                        let num = parseFloat(val[k]);
+                        parsedVal[k] = isNaN(num) ? val[k] : num;
+                    });
+                    cleanSettings[normKey] = {
+                        ...(cleanSettings[normKey] || {}),
+                        ...parsedVal
+                    };
+                });
+                Object.keys(cleanSettings).forEach(k => {
+                    if (k !== 'default' && !k.match(/^\d{4}-\d{2}$/)) {
+                        delete cleanSettings[k];
+                    }
+                });
+                this.set(this.KEYS.SETTINGS, cleanSettings);
+            }
+        } else {
+            this._cloudSettingsPerUser = false;
+            if (cloudData.settings && Object.keys(cloudData.settings).length > 0 && isPrimary) {
+                const current = this._getSettingsMap();
                 const cleanSettings = { ...current };
 
                 if (cloudData.settings.baseSalary !== undefined && !cloudData.settings['default']) {
