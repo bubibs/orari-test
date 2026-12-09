@@ -487,7 +487,7 @@ class App {
         Store.init();
         this.updateAuthUI(res.user);
         this.navigate('home');
-        this.showToast(`Bentornato, ${res.user.name}!`, 'success');
+        // Login silenzioso: niente toast di benvenuto, lo stato resta solo sull'icona cloud.
         this.sync();
 
         
@@ -519,7 +519,7 @@ class App {
         Store.init();
         this.updateAuthUI(res.user);
         this.navigate('home');
-        this.showToast(`Benvenuto in Orari TS, ${res.user.name}!`, 'success');
+        // Registrazione silenziosa: niente toast di benvenuto, lo stato resta solo sull'icona cloud.
         this.sync();
 
         // Per nuovi utenti, avvia la configurazione guidata parametri stipendio (default 0)
@@ -536,7 +536,7 @@ class App {
         Store.init();
         this.updateAuthUI(res.user);
         this.navigate('home');
-        this.showToast(`Accesso rapido effettuato. Ciao ${res.user.name}!`, 'success');
+        // Accesso rapido silenzioso: niente toast, lo stato resta solo sull'icona cloud.
         this.sync();
 
         
@@ -1110,8 +1110,8 @@ class App {
                 this.flushPendingSettings();
             }
 
-            this.showToast('Dati Cloud scaricati');
-
+            // Sincronizzazione silenziosa: niente toast "Dati Cloud scaricati",
+            // lo stato resta solo sull'icona cloud (updateCloudStatus).
             if (this.currentView === 'contacts') this.renderContacts();
             if (this.currentView === 'history') this.renderHistory();
             if (this.currentView === 'salary' && !this.showAnnual) this.renderSalary(document.getElementById('salary-month')?.value);
@@ -2827,7 +2827,8 @@ ${emailBody}`
             const cloudUsers = await API.fetchUsers();
             if (cloudUsers && cloudUsers.length > 0) {
                 Auth.mergeCloudUsers(cloudUsers);
-                this.showToast(`Sincronizzati ${cloudUsers.length} utenti dal cloud.`, 'success');
+                // Sincronizzazione utenti silenziosa: niente toast, il pulsante
+                // mostra già "Sincronizzazione..." e poi torna ad "Aggiorna Utenti".
             } else {
                 this.showToast('Nessun utente trovato sul cloud.', 'info');
             }
