@@ -286,6 +286,11 @@ const Auth = {
                     );
                 }
             } catch (err) {
+                // Timeout cloud (30 s): non dire "Utente non trovato" per
+                // un utente che esiste ma non si e' riusciti a scaricare.
+                if (err && err.name === 'AbortError') {
+                    return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
+                }
                 console.warn('Verifica utenti cloud durante login:', err);
             }
         }
@@ -324,6 +329,11 @@ const Auth = {
                         );
                     }
                 } catch (err) {
+                    // Timeout cloud (30 s): non dire che la password non e'
+                    // disponibile se il cloud non ha risposto in tempo.
+                    if (err && err.name === 'AbortError') {
+                        return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
+                    }
                     console.warn('Verifica utenti cloud durante login:', err);
                 }
             }
@@ -934,9 +944,29 @@ const API = {
         return this.DEFAULT_ENDPOINT;
     },
 
+    // Timeout di ogni chiamata cloud (30 s): Google Apps Script a freddo
+    // puo' impiegare anche 30-60 s, e senza timeout il login restava
+    // bloccato su "Accesso in corso…" senza mai navigare. Con il timeout
+    // l'attesa si interrompe e l'utente puo' riprovare (il secondo
+    // tentativo trova di solito il backend gia' caldo e risponde in fretta).
+    FETCH_TIMEOUT_MS: 30000,
+
+    // fetch con timeout: abortisce la richiesta oltre FETCH_TIMEOUT_MS.
+    // L'errore e' un AbortError, cosi' chi chiama puo' distinguerlo da
+    // un errore di rete e dare un messaggio dedicato.
+    async _fetchWithTimeout(url, options = {}) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), this.FETCH_TIMEOUT_MS);
+        try {
+            return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    },
+
     async checkHealth() {
         try {
-            const response = await fetch(this.ENDPOINT + '?action=ping');
+            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=ping');
             return response.ok;
         } catch (e) {
             console.warn("Health check failed", e);
@@ -957,7 +987,7 @@ const API = {
                 payload.isPrimary = !!user.isPrimary;
             }
 
-            const response = await fetch(this.ENDPOINT + '?action=' + action, {
+            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=' + action, {
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
@@ -994,7 +1024,7 @@ const API = {
     saveResetRequest(req) { return this._post('saveResetRequest', req); },
     async getResetRequests(status) {
         const url = this.ENDPOINT + '?action=getResetRequests' + (status ? '&status=' + status : '');
-        const response = await fetch(url);
+        const response = await this._fetchWithTimeout(url);
         if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
         const d = await response.json();
         return d.requests || [];
@@ -1004,10 +1034,13 @@ const API = {
     // Recupera tutti gli utenti dal cloud (usato da admin)
     async fetchUsers() {
         try {
-            const response = await fetch(this.ENDPOINT + '?action=getData');
+            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData');
             const data = await response.json();
             return data.users || [];
         } catch (error) {
+            // Il timeout si propaga: chi chiama (es. login) puo' dare un
+            // messaggio dedicato invece di "Utente non trovato".
+            if (error && error.name === 'AbortError') throw error;
             console.error('Fetch users failed:', error);
             return [];
         }
@@ -1021,7 +1054,7 @@ const API = {
                 url += `&userId=${encodeURIComponent(user.id)}&userEmail=${encodeURIComponent(user.email || '')}&isPrimary=${user.isPrimary ? '1' : '0'}`;
             }
 
-            const response = await fetch(url);
+            const response = await this._fetchWithTimeout(url);
             const data = await response.json();
             return data;
         } catch (error) {
@@ -1185,11 +1218,6 @@ const Store = {
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
         if (settings) {
-            // Aggressive legacy purge (baseSalary 2000 or 1500)
-            if (settings.baseSalary === 2000 || settings.baseSalary === 1500) {
-                return defaults;
-            }
-
             const merged = { ...defaults, ...settings };
             // Normalizza ogni chiave in base al tipo del default: i numeri
             // restano numeri (NaN -> default), le stringhe restano stringhe
@@ -1335,16 +1363,6 @@ const Store = {
                         }
                     }
                 });
-
-                // 3. Aggressively purge "2000" defaults
-                if (allSettings['default']) {
-                    const d = allSettings['default'];
-                    if (Math.abs(d.baseSalary - 2000) < 1 || Math.abs(d.baseSalary - 1500) < 1) {
-                        console.log("Purging legacy 2000 default settings during init.");
-                        delete allSettings['default'];
-                        updated = true;
-                    }
-                }
 
                 if (updated) {
                     this.set(this.KEYS.SETTINGS, allSettings);
@@ -1938,7 +1956,7 @@ const AI = {
 
         // 4. INTENT: Giorni mancanti / Controllo anomalie
         if (q.includes('mancant') || q.includes('buchi') || q.includes('vuot') || q.includes('dimenticat') || q.includes('anomali')) {
-            return this.checkMissingDays(reports, targetMonth);
+            return this.checkMissingDays(reports, targetMonth, user);
         }
 
         // INTENT SPECIFICO: Ferie e Vacanze (prioritario rispetto a "ore")
@@ -2437,12 +2455,28 @@ const AI = {
         };
     },
 
+    // Data di iscrizione dell'utente corrente ('YYYY-MM-DD', ora locale)
+    // o null se non disponibile (utenti vecchi senza createdAt): in quel
+    // caso resta il comportamento attuale, senza filtro.
+    _signupDateStr(user) {
+        try {
+            const u = user || (typeof window !== 'undefined' && window.Auth && window.Auth.getCurrentUser ? window.Auth.getCurrentUser() : null);
+            if (u && u.createdAt) {
+                const sd = new Date(u.createdAt);
+                if (!isNaN(sd.getTime())) {
+                    return `${sd.getFullYear()}-${String(sd.getMonth() + 1).padStart(2, '0')}-${String(sd.getDate()).padStart(2, '0')}`;
+                }
+            }
+        } catch (e) { /* createdAt non disponibile: nessun filtro */ }
+        return null;
+    },
+
     // Controllo giorni feriali mancanti
-    checkMissingDays(reports, monthStr) {
+    checkMissingDays(reports, monthStr, user) {
         const today = new Date();
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10) - 1;
-        
+
         const daysInMonth = new Date(year, month + 1, 0).getDate();
         const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
 
@@ -2452,6 +2486,11 @@ const AI = {
                 .map(r => parseInt(r.date.split('-')[2], 10))
         );
 
+        // Non mostrare giorni precedenti all'iscrizione, incluso il giorno
+        // stesso: chi si iscrive durante la giornata non puo' avere un
+        // report per quel giorno (stesso criterio della home).
+        const signupDateStr = this._signupDateStr(user);
+
         const missing = [];
         for (let d = 1; d <= maxDay; d++) {
             const dateObj = new Date(year, month, d);
@@ -2459,7 +2498,9 @@ const AI = {
             if (dayOfWeek !== 0 && dayOfWeek !== 6) {
                 if (!reportedDays.has(d)) {
                     const dStr = String(d).padStart(2, '0');
-                    missing.push(`${year}-${String(month + 1).padStart(2, '0')}-${dStr}`);
+                    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
+                    if (signupDateStr && dateStr <= signupDateStr) continue;
+                    missing.push(dateStr);
                 }
             }
         }
@@ -2568,7 +2609,7 @@ const AI = {
     async callGemini(query, apiKey, context) {
         const primaryModel = 'gemini-3-flash-preview';
         const fallbackModel = 'gemini-2.5-flash-lite';
-        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth);
+        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth, context.currentUser);
 
         const systemPrompt = `Sei l'assistente virtuale ufficiale della web app Orari TS per l'azienda Tecnosistem (impianti e automazione).
 L'utente connesso è: ${context.currentUser ? context.currentUser.name : 'Fabio Sandrini'} (${context.currentUser && context.currentUser.isPrimary ? 'Amministratore' : 'Utente Standard'}).
@@ -2652,7 +2693,7 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
 
     // Riepilogo aggregato dei report dell'utente per il mese: solo numeri
     // totali, mai le righe grezze (privacy e dimensione del prompt).
-    buildGeminiDataSummary(reports, settings, monthStr) {
+    buildGeminiDataSummary(reports, settings, monthStr, user) {
         const monthReports = (reports || []).filter(r => r.date && r.date.startsWith(monthStr));
         let totalHours = 0, ot25 = 0, ot50 = 0, daysWorked = 0, absences = 0;
         let rientro = 0, notte = 0, estero = 0;
@@ -2666,7 +2707,8 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             if (r.type === 'trasferta_notte') notte++;
             if (r.type === 'trasferta_estero') estero++;
         });
-        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale).
+        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale:
+        // mai i giorni precedenti all'iscrizione, incluso il giorno stesso).
         let missingDays = 0;
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10) - 1;
@@ -2674,9 +2716,14 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         const daysInMonth = new Date(year, month + 1, 0).getDate();
         const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
         const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
+        const signupDateStr = this._signupDateStr(user);
         for (let d = 1; d <= maxDay; d++) {
             const dayOfWeek = new Date(year, month, d).getDay();
-            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) missingDays++;
+            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) {
+                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                if (signupDateStr && dateStr <= signupDateStr) continue;
+                missingDays++;
+            }
         }
         return `- Giorni lavorati: ${daysWorked}
 - Ore totali: ${totalHours.toFixed(1)}

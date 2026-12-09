@@ -243,7 +243,7 @@ export const AI = {
 
         // 4. INTENT: Giorni mancanti / Controllo anomalie
         if (q.includes('mancant') || q.includes('buchi') || q.includes('vuot') || q.includes('dimenticat') || q.includes('anomali')) {
-            return this.checkMissingDays(reports, targetMonth);
+            return this.checkMissingDays(reports, targetMonth, user);
         }
 
         // INTENT SPECIFICO: Ferie e Vacanze (prioritario rispetto a "ore")
@@ -742,12 +742,28 @@ export const AI = {
         };
     },
 
+    // Data di iscrizione dell'utente corrente ('YYYY-MM-DD', ora locale)
+    // o null se non disponibile (utenti vecchi senza createdAt): in quel
+    // caso resta il comportamento attuale, senza filtro.
+    _signupDateStr(user) {
+        try {
+            const u = user || (typeof window !== 'undefined' && window.Auth && window.Auth.getCurrentUser ? window.Auth.getCurrentUser() : null);
+            if (u && u.createdAt) {
+                const sd = new Date(u.createdAt);
+                if (!isNaN(sd.getTime())) {
+                    return `${sd.getFullYear()}-${String(sd.getMonth() + 1).padStart(2, '0')}-${String(sd.getDate()).padStart(2, '0')}`;
+                }
+            }
+        } catch (e) { /* createdAt non disponibile: nessun filtro */ }
+        return null;
+    },
+
     // Controllo giorni feriali mancanti
-    checkMissingDays(reports, monthStr) {
+    checkMissingDays(reports, monthStr, user) {
         const today = new Date();
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10) - 1;
-        
+
         const daysInMonth = new Date(year, month + 1, 0).getDate();
         const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
 
@@ -757,6 +773,11 @@ export const AI = {
                 .map(r => parseInt(r.date.split('-')[2], 10))
         );
 
+        // Non mostrare giorni precedenti all'iscrizione, incluso il giorno
+        // stesso: chi si iscrive durante la giornata non puo' avere un
+        // report per quel giorno (stesso criterio della home).
+        const signupDateStr = this._signupDateStr(user);
+
         const missing = [];
         for (let d = 1; d <= maxDay; d++) {
             const dateObj = new Date(year, month, d);
@@ -764,7 +785,9 @@ export const AI = {
             if (dayOfWeek !== 0 && dayOfWeek !== 6) {
                 if (!reportedDays.has(d)) {
                     const dStr = String(d).padStart(2, '0');
-                    missing.push(`${year}-${String(month + 1).padStart(2, '0')}-${dStr}`);
+                    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
+                    if (signupDateStr && dateStr <= signupDateStr) continue;
+                    missing.push(dateStr);
                 }
             }
         }
@@ -873,7 +896,7 @@ export const AI = {
     async callGemini(query, apiKey, context) {
         const primaryModel = 'gemini-3-flash-preview';
         const fallbackModel = 'gemini-2.5-flash-lite';
-        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth);
+        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth, context.currentUser);
 
         const systemPrompt = `Sei l'assistente virtuale ufficiale della web app Orari TS per l'azienda Tecnosistem (impianti e automazione).
 L'utente connesso è: ${context.currentUser ? context.currentUser.name : 'Fabio Sandrini'} (${context.currentUser && context.currentUser.isPrimary ? 'Amministratore' : 'Utente Standard'}).
@@ -957,7 +980,7 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
 
     // Riepilogo aggregato dei report dell'utente per il mese: solo numeri
     // totali, mai le righe grezze (privacy e dimensione del prompt).
-    buildGeminiDataSummary(reports, settings, monthStr) {
+    buildGeminiDataSummary(reports, settings, monthStr, user) {
         const monthReports = (reports || []).filter(r => r.date && r.date.startsWith(monthStr));
         let totalHours = 0, ot25 = 0, ot50 = 0, daysWorked = 0, absences = 0;
         let rientro = 0, notte = 0, estero = 0;
@@ -971,7 +994,8 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             if (r.type === 'trasferta_notte') notte++;
             if (r.type === 'trasferta_estero') estero++;
         });
-        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale).
+        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale:
+        // mai i giorni precedenti all'iscrizione, incluso il giorno stesso).
         let missingDays = 0;
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10) - 1;
@@ -979,9 +1003,14 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         const daysInMonth = new Date(year, month + 1, 0).getDate();
         const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
         const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
+        const signupDateStr = this._signupDateStr(user);
         for (let d = 1; d <= maxDay; d++) {
             const dayOfWeek = new Date(year, month, d).getDay();
-            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) missingDays++;
+            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) {
+                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                if (signupDateStr && dateStr <= signupDateStr) continue;
+                missingDays++;
+            }
         }
         return `- Giorni lavorati: ${daysWorked}
 - Ore totali: ${totalHours.toFixed(1)}

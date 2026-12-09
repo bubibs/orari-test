@@ -278,6 +278,11 @@ export const Auth = {
                     );
                 }
             } catch (err) {
+                // Timeout cloud (30 s): non dire "Utente non trovato" per
+                // un utente che esiste ma non si e' riusciti a scaricare.
+                if (err && err.name === 'AbortError') {
+                    return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
+                }
                 console.warn('Verifica utenti cloud durante login:', err);
             }
         }
@@ -316,6 +321,11 @@ export const Auth = {
                         );
                     }
                 } catch (err) {
+                    // Timeout cloud (30 s): non dire che la password non e'
+                    // disponibile se il cloud non ha risposto in tempo.
+                    if (err && err.name === 'AbortError') {
+                        return { success: false, error: 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova: il secondo tentativo trova di solito il servizio gia attivo e risponde in fretta.' };
+                    }
                     console.warn('Verifica utenti cloud durante login:', err);
                 }
             }

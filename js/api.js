@@ -11,9 +11,29 @@ export const API = {
         return this.DEFAULT_ENDPOINT;
     },
 
+    // Timeout di ogni chiamata cloud (30 s): Google Apps Script a freddo
+    // puo' impiegare anche 30-60 s, e senza timeout il login restava
+    // bloccato su "Accesso in corso…" senza mai navigare. Con il timeout
+    // l'attesa si interrompe e l'utente puo' riprovare (il secondo
+    // tentativo trova di solito il backend gia' caldo e risponde in fretta).
+    FETCH_TIMEOUT_MS: 30000,
+
+    // fetch con timeout: abortisce la richiesta oltre FETCH_TIMEOUT_MS.
+    // L'errore e' un AbortError, cosi' chi chiama puo' distinguerlo da
+    // un errore di rete e dare un messaggio dedicato.
+    async _fetchWithTimeout(url, options = {}) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), this.FETCH_TIMEOUT_MS);
+        try {
+            return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    },
+
     async checkHealth() {
         try {
-            const response = await fetch(this.ENDPOINT + '?action=ping');
+            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=ping');
             return response.ok;
         } catch (e) {
             console.warn("Health check failed", e);
@@ -34,7 +54,7 @@ export const API = {
                 payload.isPrimary = !!user.isPrimary;
             }
 
-            const response = await fetch(this.ENDPOINT + '?action=' + action, {
+            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=' + action, {
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
@@ -71,7 +91,7 @@ export const API = {
     saveResetRequest(req) { return this._post('saveResetRequest', req); },
     async getResetRequests(status) {
         const url = this.ENDPOINT + '?action=getResetRequests' + (status ? '&status=' + status : '');
-        const response = await fetch(url);
+        const response = await this._fetchWithTimeout(url);
         if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
         const d = await response.json();
         return d.requests || [];
@@ -81,10 +101,13 @@ export const API = {
     // Recupera tutti gli utenti dal cloud (usato da admin)
     async fetchUsers() {
         try {
-            const response = await fetch(this.ENDPOINT + '?action=getData');
+            const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData');
             const data = await response.json();
             return data.users || [];
         } catch (error) {
+            // Il timeout si propaga: chi chiama (es. login) puo' dare un
+            // messaggio dedicato invece di "Utente non trovato".
+            if (error && error.name === 'AbortError') throw error;
             console.error('Fetch users failed:', error);
             return [];
         }
@@ -98,7 +121,7 @@ export const API = {
                 url += `&userId=${encodeURIComponent(user.id)}&userEmail=${encodeURIComponent(user.email || '')}&isPrimary=${user.isPrimary ? '1' : '0'}`;
             }
 
-            const response = await fetch(url);
+            const response = await this._fetchWithTimeout(url);
             const data = await response.json();
             return data;
         } catch (error) {

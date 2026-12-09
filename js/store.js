@@ -150,11 +150,6 @@ export const Store = {
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
         if (settings) {
-            // Aggressive legacy purge (baseSalary 2000 or 1500)
-            if (settings.baseSalary === 2000 || settings.baseSalary === 1500) {
-                return defaults;
-            }
-
             const merged = { ...defaults, ...settings };
             // Normalizza ogni chiave in base al tipo del default: i numeri
             // restano numeri (NaN -> default), le stringhe restano stringhe
@@ -300,16 +295,6 @@ export const Store = {
                         }
                     }
                 });
-
-                // 3. Aggressively purge "2000" defaults
-                if (allSettings['default']) {
-                    const d = allSettings['default'];
-                    if (Math.abs(d.baseSalary - 2000) < 1 || Math.abs(d.baseSalary - 1500) < 1) {
-                        console.log("Purging legacy 2000 default settings during init.");
-                        delete allSettings['default'];
-                        updated = true;
-                    }
-                }
 
                 if (updated) {
                     this.set(this.KEYS.SETTINGS, allSettings);
