@@ -1730,6 +1730,236 @@ const Store = {
 };
 
 
+    // === MODULE: VIAGGIO ===
+// --- Viaggio trasferta estero: partenza/arrivo con fuso orario ---
+// Il report normale ha una sola data e solo ora inizio/fine, senza fuso:
+// un viaggio che parte la sera e arriva il giorno dopo in un altro
+// continente non si poteva segnare giusto. Qui l'utente inserisce
+// partenza e arrivo con l'ora del posto in cui si trova; il modulo
+// converte tutto sullo stesso riferimento, calcola le ore totali di
+// viaggio e le divide da sola sui giorni toccati (ore fino a mezzanotte
+// sul primo giorno, resto sul secondo, ecc.). I giorni sono quelli del
+// fuso di partenza (di solito l'Italia, la base di Fabio): e' il
+// riferimento che usano anche report e stipendio.
+// Il fuso serve SOLO per il viaggio: dal giorno dopo si torna a segnare
+// le ore normalmente, senza fusi. I report normali (sede, rientro,
+// notte) non cambiano: il viaggio compare solo per trasferta estero.
+// Le ore divise diventano un report normale per ogni giorno toccato
+// (stesso tipo trasferta_estero, cosi' diaria e stipendio le contano
+// come sempre); il dettaglio del viaggio resta scritto nelle note, che
+// sono l'unico campo che il backend cloud salva oltre alle colonne
+// standard, quindi sopravvive alla sincronizzazione.
+
+const Viaggio = {
+    // Fusi comuni con citta' di riferimento. L'etichetta mostra
+    // l'offset rispetto all'Italia per la data scelta (ora legale
+    // compresa), cosi' chi viaggia capisce al volo la differenza.
+    // 'custom' = altro fuso, indicato come differenza in ore rispetto
+    // all'Italia (es. +7 o -6, anche mezze ore).
+    ZONES: [
+        ['Europe/Rome', 'Roma / Italia'],
+        ['Europe/London', 'Londra (Regno Unito)'],
+        ['Europe/Paris', 'Parigi (Francia)'],
+        ['Europe/Berlin', 'Berlino (Germania)'],
+        ['Europe/Madrid', 'Madrid (Spagna)'],
+        ['Europe/Athens', 'Atene (Grecia)'],
+        ['Europe/Moscow', 'Mosca (Russia)'],
+        ['Africa/Cairo', 'Il Cairo (Egitto)'],
+        ['Africa/Johannesburg', 'Johannesburg (Sudafrica)'],
+        ['Asia/Dubai', 'Dubai (Emirati Arabi)'],
+        ['Asia/Kolkata', 'Mumbai (India)'],
+        ['Asia/Dhaka', 'Dacca (Bangladesh)'],
+        ['Asia/Bangkok', 'Bangkok (Thailandia)'],
+        ['Asia/Singapore', 'Singapore'],
+        ['Asia/Shanghai', 'Shanghai (Cina)'],
+        ['Asia/Tokyo', 'Tokyo (Giappone)'],
+        ['Asia/Seoul', 'Seul (Corea)'],
+        ['Australia/Sydney', 'Sydney (Australia)'],
+        ['Pacific/Auckland', 'Auckland (Nuova Zelanda)'],
+        ['America/New_York', 'New York (USA, costa est)'],
+        ['America/Chicago', 'Chicago (USA, centro)'],
+        ['America/Denver', 'Denver (USA, montagna)'],
+        ['America/Los_Angeles', 'Los Angeles (USA, costa ovest)'],
+        ['America/Toronto', 'Toronto (Canada)'],
+        ['America/Mexico_City', 'Citta\u2019 del Messico (Messico)'],
+        ['America/Sao_Paulo', 'San Paolo (Brasile)'],
+        ['America/Buenos_Aires', 'Buenos Aires (Argentina)'],
+        ['America/Lima', 'Lima (Peru)']
+    ],
+
+    MAX_TRAVEL_HOURS: 7 * 24, // un viaggio non puo' durare piu' di 7 giorni
+
+    // Offset in minuti di un fuso rispetto a UTC, in un dato istante.
+    offsetMinutes(zone, utcMs) {
+        const dtf = new Intl.DateTimeFormat('en-US', {
+            timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+        });
+        const parts = dtf.formatToParts(new Date(utcMs));
+        const get = t => Number(parts.find(p => p.type === t).value);
+        const asUTC = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+        return Math.round((asUTC - utcMs) / 60000);
+    },
+
+    // Offset in minuti di un fuso rispetto all'Italia, in un dato istante.
+    offsetVsItalyMinutes(zone, utcMs) {
+        return this.offsetMinutes(zone, utcMs) - this.offsetMinutes('Europe/Rome', utcMs);
+    },
+
+    // Converte data+ora locali in un fuso in millisecondi UTC.
+    // tz: nome IANA ('Europe/Rome') oppure 'custom:<ore vs Italia>'.
+    localToUtcMs(dateStr, timeStr, tz) {
+        const [y, mo, d] = dateStr.split('-').map(Number);
+        const [h, mi] = timeStr.split(':').map(Number);
+        const wallAsUTC = Date.UTC(y, mo - 1, d, h, mi);
+        let off;
+        if (typeof tz === 'string' && tz.indexOf('custom:') === 0) {
+            const diffH = parseFloat(tz.slice(7)) || 0;
+            off = this.offsetMinutes('Europe/Rome', wallAsUTC) + diffH * 60;
+        } else {
+            off = this.offsetMinutes(tz || 'Europe/Rome', wallAsUTC);
+            // Seconda passata: l'offset va valutato all'istante reale, non a quello presunto.
+            off = this.offsetMinutes(tz || 'Europe/Rome', wallAsUTC - off * 60000);
+        }
+        return wallAsUTC - off * 60000;
+    },
+
+    // Converte millisecondi UTC in data/ora del muro in un fuso.
+    utcToWall(utcMs, zone) {
+        const dtf = new Intl.DateTimeFormat('en-CA', {
+            timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+        });
+        const parts = dtf.formatToParts(new Date(utcMs));
+        const get = t => parts.find(p => p.type === t).value;
+        return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
+    },
+
+    // Etichetta leggibile di un fuso per la data scelta.
+    zoneLabel(zone, dateStr) {
+        const name = (this.ZONES.find(z => z[0] === zone) || [])[1] || zone;
+        const refMs = dateStr ? Date.UTC(...dateStr.split('-').map((v, i) => i === 1 ? Number(v) - 1 : Number(v)), 12) : Date.now();
+        const off = this.offsetMinutes(zone, refMs);
+        const vsIt = this.offsetVsItalyMinutes(zone, refMs);
+        const sign = n => (n >= 0 ? '+' : '\u2212') + Math.abs(n);
+        const fmtH = mins => {
+            const a = Math.abs(mins);
+            const hh = Math.floor(a / 60);
+            const mm = a % 60;
+            return (mins < 0 ? '\u2212' : '+') + hh + (mm ? ':' + String(mm).padStart(2, '0') : '');
+        };
+        let vsTxt;
+        if (vsIt === 0) vsTxt = 'stessa ora dell\u2019Italia';
+        else if (vsIt > 0) vsTxt = Math.abs(vsIt) % 60 ? `${(vsIt / 60).toString().replace('.', ',')} ore avanti rispetto all\u2019Italia` : `${vsIt / 60} ore avanti rispetto all\u2019Italia`;
+        else vsTxt = Math.abs(vsIt) % 60 ? `${(Math.abs(vsIt) / 60).toString().replace('.', ',')} ore indietro rispetto all\u2019Italia` : `${Math.abs(vsIt) / 60} ore indietro rispetto all\u2019Italia`;
+        return `${name} \u2014 UTC${fmtH(off)} (${vsTxt})`;
+    },
+
+    // Opzioni <option> per la select dei fusi, con offset aggiornati alla data.
+    zoneOptionsHTML(dateStr, selected) {
+        let html = '<option value="" disabled>Seleziona il fuso orario</option>';
+        for (const [zone] of this.ZONES) {
+            const sel = zone === selected ? ' selected' : '';
+            html += `<option value="${zone}"${sel}>${this.zoneLabel(zone, dateStr)}</option>`;
+        }
+        const selC = selected === 'custom' ? ' selected' : '';
+        html += `<option value="custom"${selC}>Altro fuso\u2026 (differenza in ore rispetto all\u2019Italia)</option>`;
+        return html;
+    },
+
+    // Nome breve del fuso per le note (es. 'Roma', 'New York', '+7h vs Italia').
+    zoneShort(tz) {
+        if (typeof tz === 'string' && tz.indexOf('custom:') === 0) {
+            const diff = parseFloat(tz.slice(7)) || 0;
+            return (diff >= 0 ? '+' : '') + String(diff).replace('.', ',') + 'h rispetto all\u2019Italia';
+        }
+        return ((this.ZONES.find(z => z[0] === tz) || [])[1] || tz || '').split(' (')[0];
+    },
+
+    // Valida partenza/arrivo. Ritorna { ok, error } oppure { ok, depUtc, arrUtc }.
+    validate(dep, arr) {
+        if (!dep || !dep.date || !dep.time || !dep.tz) return { ok: false, error: 'Inserisci data, ora e fuso della partenza.' };
+        if (!arr || !arr.date || !arr.time || !arr.tz) return { ok: false, error: 'Inserisci data, ora e fuso dell\u2019arrivo.' };
+        const depUtc = this.localToUtcMs(dep.date, dep.time, dep.tz);
+        const arrUtc = this.localToUtcMs(arr.date, arr.time, arr.tz);
+        if (isNaN(depUtc) || isNaN(arrUtc)) return { ok: false, error: 'Data o ora del viaggio non valide.' };
+        if (arrUtc <= depUtc) return { ok: false, error: 'L\u2019arrivo deve essere dopo la partenza (controlla data, ora e fuso).' };
+        if ((arrUtc - depUtc) > this.MAX_TRAVEL_HOURS * 3600000) return { ok: false, error: 'Il viaggio non puo\u2019 durare piu\u2019 di 7 giorni.' };
+        return { ok: true, depUtc, arrUtc };
+    },
+
+    // Divide il viaggio in fette giornaliere nel fuso di partenza.
+    // Ogni fetta: { date, startTime, endTime, hours, overtime25, overtime50 }.
+    // endTime '23:59' quando la fetta arriva a mezzanotte (le ore totali
+    // sono quelle esatte della fetta, non 23:59 meno inizio).
+    split(dep, arr) {
+        const v = this.validate(dep, arr);
+        if (!v.ok) return { ok: false, error: v.error };
+        const depZone = (typeof dep.tz === 'string' && dep.tz.indexOf('custom:') === 0) ? 'Europe/Rome' : dep.tz;
+        const slices = [];
+        let dayStartWall = this.utcToWall(v.depUtc, depZone).date;
+        for (;;) {
+            const [y, mo, d] = dayStartWall.split('-').map(Number);
+            const dayStartUtc = this.localToUtcMs(dayStartWall, '00:00', depZone);
+            const nextDay = new Date(Date.UTC(y, mo - 1, d) + 24 * 3600000);
+            const nextStr = `${nextDay.getUTCFullYear()}-${String(nextDay.getUTCMonth() + 1).padStart(2, '0')}-${String(nextDay.getUTCDate()).padStart(2, '0')}`;
+            const nextStartUtc = this.localToUtcMs(nextStr, '00:00', depZone);
+            const sUtc = Math.max(v.depUtc, dayStartUtc);
+            const eUtc = Math.min(v.arrUtc, nextStartUtc);
+            if (eUtc > sUtc) {
+                const startWall = this.utcToWall(sUtc, depZone);
+                const endWall = this.utcToWall(eUtc, depZone);
+                const hours = (eUtc - sUtc) / 3600000;
+                const isWeekend = [0, 6].includes(new Date(y, mo - 1, d).getDay());
+                slices.push({
+                    date: dayStartWall,
+                    startTime: startWall.time,
+                    endTime: eUtc === nextStartUtc ? '23:59' : endWall.time,
+                    hours: Math.round(hours * 100) / 100,
+                    overtime25: isWeekend ? 0 : Math.max(0, Math.round((hours - 8) * 100) / 100),
+                    overtime50: isWeekend ? Math.round(hours * 100) / 100 : 0
+                });
+            }
+            if (nextStartUtc >= v.arrUtc) break;
+            dayStartWall = nextStr;
+        }
+        const totalHours = Math.round(slices.reduce((a, s) => a + s.hours, 0) * 100) / 100;
+        return { ok: true, depUtc: v.depUtc, arrUtc: v.arrUtc, slices, totalHours };
+    },
+
+    // Testo breve per il riepilogo live nel form.
+    summaryText(dep, arr) {
+        const r = this.split(dep, arr);
+        if (!r.ok) return { ok: false, error: r.error };
+        const fmtDate = ds => {
+            const [y, m, d] = ds.split('-').map(Number);
+            return `${d}/${m}/${y}`;
+        };
+        const fmtH = h => String(h).replace('.', ',');
+        const parts = r.slices.map(s => `${fmtH(s.hours)}h il ${fmtDate(s.date)}`).join(' + ');
+        return {
+            ok: true,
+            text: `Viaggio: ${fmtH(r.totalHours)} ore totali \u2014 ${parts} (ore italiane)`,
+            totalHours: r.totalHours,
+            slices: r.slices
+        };
+    },
+
+    // Riga da aggiungere alle note del report, cosi' il viaggio resta
+    // leggibile anche dopo la sincronizzazione cloud.
+    notesLine(dep, arr, totalHours) {
+        const fmtDate = ds => {
+            const [y, m, d] = ds.split('-').map(Number);
+            return `${d}/${m}/${y}`;
+        };
+        return `\u2708\ufe0f Viaggio: partenza ${fmtDate(dep.date)} ore ${dep.time} (${this.zoneShort(dep.tz)}) \u2192 arrivo ${fmtDate(arr.date)} ore ${arr.time} (${this.zoneShort(arr.tz)}); ${String(totalHours).replace('.', ',')}h totali, divise sui giorni.`;
+    }
+};
+
+if (typeof window !== 'undefined') window.Viaggio = Viaggio;
+if (typeof module !== 'undefined' && module.exports) module.exports = Viaggio;
+
+
     // === MODULE: AI ===
 // --- Assistente AI Intelligente per Orari TS ---
 
@@ -3557,6 +3787,36 @@ const Views = {
                         </select>
                     </div>
 
+                    <!-- Viaggio trasferta estero: solo per questo tipo, e solo quando serve -->
+                    <div id="travel-box" style="display:none;">
+                        <div class="form-group checkbox-wrapper">
+                            <input type="checkbox" id="field-travel-mode">
+                            <label for="field-travel-mode">✈️ Viaggio che attraversa giorni o fusi orari</label>
+                        </div>
+                        <div id="travel-fields" style="display:none;">
+                            <p class="text-muted" style="font-size:0.85rem; margin:0 0 10px;">Scrivi partenza e arrivo con l'ora del posto in cui ti trovi: l'app calcola le ore e le divide da sola sui giorni. Il fuso serve solo per questo viaggio.</p>
+                            <div class="form-group">
+                                <label>Partenza</label>
+                                <div style="display:flex; gap:10px; margin-bottom:8px;">
+                                    <input type="date" id="field-dep-date" style="flex:1;">
+                                    <select id="field-dep-time">${generateTimeOptions()}</select>
+                                </div>
+                                <select id="field-dep-tz"></select>
+                                <input type="number" id="field-dep-tz-custom" step="0.5" min="-12" max="14" placeholder="Differenza in ore rispetto all'Italia (es. +7 o -6)" style="display:none; margin-top:8px;">
+                            </div>
+                            <div class="form-group">
+                                <label>Arrivo</label>
+                                <div style="display:flex; gap:10px; margin-bottom:8px;">
+                                    <input type="date" id="field-arr-date" style="flex:1;">
+                                    <select id="field-arr-time">${generateTimeOptions()}</select>
+                                </div>
+                                <select id="field-arr-tz"></select>
+                                <input type="number" id="field-arr-tz-custom" step="0.5" min="-12" max="14" placeholder="Differenza in ore rispetto all'Italia (es. +7 o -6)" style="display:none; margin-top:8px;">
+                            </div>
+                            <div id="travel-summary" class="text-gold" style="font-size:0.9rem; min-height:1.2em;"></div>
+                        </div>
+                    </div>
+
                     <div class="form-group">
                         <label>Assenza</label>
                         <select name="absence" id="field-absence">
@@ -4834,6 +5094,13 @@ class App {
             });
         }
 
+        // --- Viaggio trasferta estero: cablaggio campi partenza/arrivo ---
+        const travelIds = ['field-travel-mode', 'field-dep-date', 'field-dep-time', 'field-dep-tz', 'field-dep-tz-custom', 'field-arr-date', 'field-arr-time', 'field-arr-tz', 'field-arr-tz-custom'];
+        travelIds.forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => this.updateTravelUI());
+        });
+        if (window.Viaggio) this.refreshTravelTzLabels();
+
         if (reportToEdit && reportToEdit.id) {
             this.editReportId = reportToEdit.id;
             document.getElementById('report-title').innerText = "Modifica Report";
@@ -4846,7 +5113,34 @@ class App {
             document.getElementById('field-lunch').checked = !!reportToEdit.lunchBreak;
             document.getElementById('field-location').value = reportToEdit.location || '';
             document.getElementById('field-notes').value = reportToEdit.notes || '';
-            this.calculateHours();
+            // Modifica di un report viaggio: ripropone partenza/arrivo.
+            this.editTravelId = reportToEdit.travelId || null;
+            this.handleTypeChange(reportToEdit.type || '');
+            if (reportToEdit.travelLeg) {
+                const leg = reportToEdit.travelLeg;
+                const modeEl = document.getElementById('field-travel-mode');
+                if (modeEl) modeEl.checked = true;
+                const setTz = (prefix, tz) => {
+                    const sel = document.getElementById(`field-${prefix}-tz`);
+                    const custom = document.getElementById(`field-${prefix}-tz-custom`);
+                    if (!sel) return;
+                    if (typeof tz === 'string' && tz.indexOf('custom:') === 0) {
+                        sel.value = 'custom';
+                        if (custom) custom.value = tz.slice(7);
+                    } else if (tz) {
+                        sel.value = tz;
+                    }
+                };
+                document.getElementById('field-dep-date').value = leg.dep.date || '';
+                document.getElementById('field-dep-time').value = leg.dep.time || '';
+                document.getElementById('field-arr-date').value = leg.arr.date || '';
+                document.getElementById('field-arr-time').value = leg.arr.time || '';
+                setTz('dep', leg.dep.tz);
+                setTz('arr', leg.arr.tz);
+                this.updateTravelUI();
+            } else {
+                this.calculateHours();
+            }
         } else {
             this.editReportId = null;
             document.getElementById('report-title').innerText = "Nuovo Report";
@@ -4876,11 +5170,28 @@ class App {
             document.getElementById('field-lunch').checked = false;
             document.getElementById('field-location').value = '';
             document.getElementById('field-notes').value = '';
+            // Nuovo viaggio: partenza/arrivo partono dalla data del report, fuso Italia.
+            this.editTravelId = null;
+            const formDate = document.getElementById('field-date').value;
+            document.getElementById('field-dep-date').value = formDate;
+            document.getElementById('field-arr-date').value = formDate;
+            const depSel = document.getElementById('field-dep-tz');
+            const arrSel = document.getElementById('field-arr-tz');
+            if (depSel) depSel.value = 'Europe/Rome';
+            if (arrSel) arrSel.value = 'Europe/Rome';
             this.calculateHours();
         }
     }
 
     handleTypeChange(type) {
+        // Il viaggio compare solo per trasferta estero; per gli altri tipi sparisce.
+        const travelBox = document.getElementById('travel-box');
+        if (travelBox) travelBox.style.display = type === 'trasferta_estero' ? '' : 'none';
+        if (type !== 'trasferta_estero') {
+            const modeEl = document.getElementById('field-travel-mode');
+            if (modeEl) modeEl.checked = false;
+            this.updateTravelUI();
+        }
         if (type === 'sede') {
             document.getElementById('field-start').value = '08:00';
             document.getElementById('field-end').value = '17:00';
@@ -4890,7 +5201,120 @@ class App {
         }
     }
 
+    // --- Viaggio trasferta estero (partenza/arrivo con fuso orario) ---
+
+    isTravelMode() {
+        const modeEl = document.getElementById('field-travel-mode');
+        const box = document.getElementById('travel-box');
+        return !!(modeEl && modeEl.checked && box && box.style.display !== 'none');
+    }
+
+    // Legge partenza/arrivo dal form. Il fuso puo' essere una zona IANA
+    // oppure 'custom:<ore vs Italia>' quando si sceglie "Altro fuso".
+    readTravel() {
+        const tzVal = (prefix) => {
+            const sel = document.getElementById(`field-${prefix}-tz`);
+            if (!sel || !sel.value) return '';
+            if (sel.value === 'custom') {
+                const custom = document.getElementById(`field-${prefix}-tz-custom`);
+                const diff = custom ? parseFloat(String(custom.value).replace(',', '.')) : NaN;
+                if (isNaN(diff)) return '';
+                return 'custom:' + diff;
+            }
+            return sel.value;
+        };
+        return {
+            dep: {
+                date: document.getElementById('field-dep-date')?.value || '',
+                time: document.getElementById('field-dep-time')?.value || '',
+                tz: tzVal('dep')
+            },
+            arr: {
+                date: document.getElementById('field-arr-date')?.value || '',
+                time: document.getElementById('field-arr-time')?.value || '',
+                tz: tzVal('arr')
+            }
+        };
+    }
+
+    // Riempie le select dei fusi con gli offset aggiornati alla data scelta.
+    refreshTravelTzLabels() {
+        if (!window.Viaggio) return;
+        const depDate = document.getElementById('field-dep-date')?.value || '';
+        const arrDate = document.getElementById('field-arr-date')?.value || '';
+        const depSel = document.getElementById('field-dep-tz');
+        const arrSel = document.getElementById('field-arr-tz');
+        if (depSel) {
+            const cur = depSel.value;
+            depSel.innerHTML = Viaggio.zoneOptionsHTML(depDate, cur || 'Europe/Rome');
+        }
+        if (arrSel) {
+            const cur = arrSel.value;
+            arrSel.innerHTML = Viaggio.zoneOptionsHTML(arrDate, cur || 'Europe/Rome');
+        }
+    }
+
+    // Mostra/nasconde i campi viaggio, disattiva gli orari normali quando
+    // il viaggio e' attivo (le ore arrivano dal viaggio) e aggiorna il riepilogo.
+    updateTravelUI() {
+        const active = this.isTravelMode();
+        const fields = document.getElementById('travel-fields');
+        if (fields) fields.style.display = active ? '' : 'none';
+        const startEl = document.getElementById('field-start');
+        const endEl = document.getElementById('field-end');
+        const lunchEl = document.getElementById('field-lunch');
+        if (startEl) startEl.disabled = active;
+        if (endEl) endEl.disabled = active;
+        if (lunchEl) lunchEl.disabled = active;
+        for (const prefix of ['dep', 'arr']) {
+            const sel = document.getElementById(`field-${prefix}-tz`);
+            const custom = document.getElementById(`field-${prefix}-tz-custom`);
+            if (sel && custom) custom.style.display = sel.value === 'custom' ? '' : 'none';
+        }
+        if (active) {
+            const travel = this.readTravel();
+            if (travel.dep.date) {
+                const dateEl = document.getElementById('field-date');
+                if (dateEl) dateEl.value = travel.dep.date; // il report parte il giorno della partenza
+            }
+            this.refreshTravelTzLabels();
+            this.updateTravelSummary();
+        } else {
+            this.calculateHours();
+        }
+    }
+
+    // Riepilogo live del viaggio (ore totali e divisione sui giorni).
+    updateTravelSummary() {
+        const summaryEl = document.getElementById('travel-summary');
+        if (!window.Viaggio || !summaryEl) return null;
+        const travel = this.readTravel();
+        const res = Viaggio.summaryText(travel.dep, travel.arr);
+        if (!res.ok) {
+            summaryEl.textContent = res.error || '';
+            summaryEl.style.color = '#f87171';
+            document.getElementById('calc-total').textContent = '0h';
+            document.getElementById('calc-overtime').innerHTML = '0h';
+            return null;
+        }
+        summaryEl.textContent = res.text;
+        summaryEl.style.color = '';
+        document.getElementById('calc-total').textContent = res.totalHours.toFixed(1) + 'h';
+        const ot25 = res.slices.reduce((a, s) => a + s.overtime25, 0);
+        const ot50 = res.slices.reduce((a, s) => a + s.overtime50, 0);
+        let otString = '';
+        if (ot25 > 0) otString += `<span class="text-gold">${ot25.toFixed(1)}h (25%)</span> `;
+        if (ot50 > 0) otString += `<span style="color:#f87171;">${ot50.toFixed(1)}h (50%)</span>`;
+        document.getElementById('calc-overtime').innerHTML = otString || '0h';
+        document.getElementById('field-ot25').value = ot25.toFixed(2);
+        document.getElementById('field-ot50').value = ot50.toFixed(2);
+        return res;
+    }
+
     calculateHours() {
+        // Viaggio attivo: le ore arrivano da partenza/arrivo con fuso.
+        if (this.isTravelMode()) { this.updateTravelSummary(); return; }
+
         const start = document.getElementById('field-start').value;
         const end = document.getElementById('field-end').value;
         const lunch = document.getElementById('field-lunch').checked;
@@ -4960,6 +5384,74 @@ class App {
         report.overtime25 = document.getElementById('field-ot25').value;
         report.overtime50 = document.getElementById('field-ot50').value;
         report.timestamp = new Date().toISOString();
+
+        // --- Viaggio trasferta estero: un report per ogni giorno toccato ---
+        if (this.isTravelMode() && window.Viaggio) {
+            const travel = this.readTravel();
+            const res = Viaggio.split(travel.dep, travel.arr);
+            if (!res.ok) {
+                btn.innerHTML = '<i class="ph ph-floppy-disk"></i> Salva Report';
+                this.showToast(res.error || 'Viaggio non valido.', 'error');
+                return;
+            }
+            // Modifica di un viaggio: si cancellano le vecchie fette e si ricreano.
+            if (this.editReportId) {
+                const oldSlices = Store.getReports().filter(r =>
+                    (this.editTravelId && r.travelId === this.editTravelId) ||
+                    (!this.editTravelId && r.id === this.editReportId));
+                for (const old of oldSlices) {
+                    Store.deleteReport(old.id);
+                    API.deleteReport(old.id);
+                }
+            }
+            const travelId = 'trv_' + Date.now().toString();
+            const notesLine = Viaggio.notesLine(travel.dep, travel.arr, res.totalHours);
+            const baseNotes = (report.notes || '').trim();
+            let allOk = true;
+            for (let i = 0; i < res.slices.length; i++) {
+                const s = res.slices[i];
+                const slice = {
+                    id: Date.now().toString() + '_' + i,
+                    date: s.date,
+                    type: 'trasferta_estero',
+                    location: report.location || '',
+                    startTime: s.startTime,
+                    endTime: s.endTime,
+                    totalHours: s.hours.toFixed(1) + 'h',
+                    overtime: (s.overtime25 > 0 ? s.overtime25.toFixed(1) + 'h (25%) ' : '') + (s.overtime50 > 0 ? s.overtime50.toFixed(1) + 'h (50%)' : ''),
+                    overtime25: s.overtime25.toFixed(2),
+                    overtime50: s.overtime50.toFixed(2),
+                    absence: '',
+                    lunchBreak: false,
+                    notes: baseNotes ? baseNotes + '\n' + notesLine : notesLine,
+                    timestamp: report.timestamp,
+                    travelId,
+                    travelLeg: travel
+                };
+                Store.addReport(slice);
+                const r = await API.saveReport(slice);
+                if (!r.success) allOk = false;
+            }
+            btn.innerHTML = '<i class="ph ph-floppy-disk"></i> Salva Report';
+            this.showToast(allOk
+                ? `Viaggio salvato: ${String(res.totalHours).replace('.', ',')}h su ${res.slices.length} ${res.slices.length === 1 ? 'giorno' : 'giorni'}!`
+                : 'Viaggio salvato in locale, sincronizzazione cloud in sospeso.', allOk ? 'success' : 'warning');
+            const locationName = report.location;
+            if (locationName && locationName.toLowerCase() !== 'tecnosistem') {
+                const exists = Store.getContacts().find(c => c.company.toLowerCase() === locationName.toLowerCase());
+                if (!exists) {
+                    const newContact = {
+                        id: Date.now().toString() + '_auto',
+                        company: locationName,
+                        city: '', street: '', number: '', person: '', phone: ''
+                    };
+                    Store.addContact(newContact);
+                    API.saveContact(newContact);
+                }
+            }
+            setTimeout(() => this.navigate('home'), 1000);
+            return;
+        }
 
         if (!report.id) report.id = Date.now().toString();
 

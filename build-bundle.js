@@ -8,6 +8,7 @@ const files = [
     'auth.js',
     'api.js',
     'store.js',
+    'viaggio.js',
     'ai.js',
     'quotes.js',
     'comuni.js',
