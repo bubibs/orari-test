@@ -3808,7 +3808,7 @@ const Views = {
 
     report: () => `
         <div class="fade-in">
-            <button class="btn btn-icon-only" style="background-color: #3b82f6; color: white; padding: 8px 16px;" onclick="app.navigate('home')">
+            <button class="btn btn-back" onclick="app.navigate('home')">
                 <i class="ph ph-arrow-left"></i> Indietro
             </button>
             <h2 class="text-center text-gold mt-4 mb-4" id="report-title">Nuovo Report</h2>
@@ -3921,7 +3921,7 @@ const Views = {
 
     contacts: () => `
         <div class="fade-in">
-            <button class="btn btn-icon-only" style="background-color: #3b82f6; color: white; padding: 8px 16px;" onclick="app.navigate('home')">
+            <button class="btn btn-back" onclick="app.navigate('home')">
                 <i class="ph ph-arrow-left"></i> Indietro
             </button>
             <h2 class="text-center text-gold mt-4 mb-4">Rubrica</h2>
@@ -3971,7 +3971,7 @@ const Views = {
         <div class="fade-in">
              <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <button class="btn btn-icon-only" style="background-color: #3b82f6; color: white; padding: 8px 16px;" onclick="app.navigate('home')">
+                    <button class="btn btn-back" onclick="app.navigate('home')">
                         <i class="ph ph-arrow-left"></i> Indietro
                     </button>
                 </div>
@@ -4008,7 +4008,7 @@ const Views = {
 
     salary: () => `
         <div class="fade-in">
-             <button class="btn btn-icon-only" style="background-color: #3b82f6; color: white; padding: 8px 16px;" onclick="app.navigate('home')">
+             <button class="btn btn-back" onclick="app.navigate('home')">
                 <i class="ph ph-arrow-left"></i> Indietro
             </button>
             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -4169,7 +4169,7 @@ const Views = {
                 </form>
 
                 <div style="text-align:center; margin-top:20px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);">
-                    <button type="button" class="btn btn-sm" style="background:none; border:none; color:var(--text-muted); font-size:0.88rem; cursor:pointer;" onclick="app.navigate('login')">
+                    <button type="button" class="btn btn-back" onclick="app.navigate('login')">
                         ← Hai già un account? Torna al Login
                     </button>
                 </div>
@@ -6505,6 +6505,12 @@ class App {
                 box.innerHTML = '<div style="font-size:0.8rem; color:#fbbf24;">Comune non trovato nei dati MEF. Inserisci l\'aliquota a mano (la trovi sull\'interrogatore ufficiale del Dipartimento delle Finanze).</div>';
                 return;
             }
+            // Un solo comune trovato: compila subito aliquota, esenzione e anno
+            // nei campi dedicati, senza far toccare nulla all'utente.
+            if (results.length === 1) {
+                await this.selectComune(results[0].codice);
+                return;
+            }
             box.innerHTML = results.map(r => {
                 const desc = !r.disponibile
                     ? 'aliquota non pubblicata: inseriscila a mano'
@@ -7001,7 +7007,7 @@ class App {
         container.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
                 <h3 class="text-gold" style="margin:0;">Riepilogo ${year}</h3>
-                <button class="btn btn-sm" onclick="app.toggleAnnual()">
+                <button class="btn btn-back" onclick="app.toggleAnnual()">
                     <i class="ph ph-arrow-left"></i> Torna al Mese
                 </button>
             </div>

@@ -219,6 +219,26 @@ main {
     width: auto;
 }
 
+/* Pulsante Indietro: stesso stile in tutte le schermate.
+   Stessi colori e stessa forma del resto dell'app (oro su scuro):
+   niente più blu #3b82f6 e niente stili inline diversi da schermata a schermata. */
+.btn-back {
+    width: auto;
+    padding: 8px 16px;
+    font-size: 0.9rem;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.btn-back i {
+    color: var(--primary);
+}
+
+.btn-back:hover {
+    background: rgba(255, 255, 255, 0.15);
+}
+
 /* Forms */
 .form-group {
     margin-bottom: 16px;
