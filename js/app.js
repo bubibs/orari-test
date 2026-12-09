@@ -938,6 +938,20 @@ class App {
             if (sortedDates.length > 0) earliestDateStr = sortedDates[0];
         }
 
+        // Non mostrare giorni precedenti all'iscrizione: un utente appena
+        // creato non deve compilare giorni prima della registrazione.
+        // Se createdAt manca (utenti vecchi), resta il comportamento attuale.
+        let signupDateStr = null;
+        try {
+            const _me = (typeof Auth !== 'undefined' && Auth.getCurrentUser) ? Auth.getCurrentUser() : null;
+            if (_me && _me.createdAt) {
+                const _sd = new Date(_me.createdAt);
+                if (!isNaN(_sd.getTime())) {
+                    signupDateStr = `${_sd.getFullYear()}-${String(_sd.getMonth() + 1).padStart(2, '0')}-${String(_sd.getDate()).padStart(2, '0')}`;
+                }
+            }
+        } catch (e) { /* createdAt non disponibile: comportamento invariato */ }
+
         const missingPastDays = [];
         const daysToCheck = (now.getDate() <= 7) ? 14 : Math.min(30, now.getDate());
 
@@ -950,6 +964,12 @@ class App {
 
             // Do not check older than earliest report if outside current month
             if (earliestDateStr && dateStrCheck < earliestDateStr && i > now.getDate()) {
+                break;
+            }
+
+            // Salta i giorni precedenti all'iscrizione (il ciclo va a ritroso,
+            // quindi da qui in poi sono tutti precedenti: si puo' interrompere)
+            if (signupDateStr && dateStrCheck < signupDateStr) {
                 break;
             }
 
