@@ -219,14 +219,21 @@ const Viaggio = {
         };
     },
 
-    // Riga da aggiungere alle note del report, cosi' il viaggio resta
-    // leggibile anche dopo la sincronizzazione cloud.
+    // Riga breve da aggiungere alle note del report, cosi' il viaggio
+    // resta leggibile anche dopo la sincronizzazione cloud. Corta di
+    // proposito: nel PDF la colonna Note e' stretta e la riga lunga
+    // usciva dal riquadro. Senza emoji: jsPDF misura male la loro
+    // larghezza e il testo non va a capo.
     notesLine(dep, arr, totalHours) {
         const fmtDate = ds => {
             const [y, m, d] = ds.split('-').map(Number);
-            return `${d}/${m}/${y}`;
+            return `${d}/${m}`;
         };
-        return `\u2708\ufe0f Viaggio: partenza ${fmtDate(dep.date)} ore ${dep.time} (${this.zoneShort(dep.tz)}) \u2192 arrivo ${fmtDate(arr.date)} ore ${arr.time} (${this.zoneShort(arr.tz)}); ${String(totalHours).replace('.', ',')}h totali, divise sui giorni.`;
+        // Per i fusi personalizzati zoneShort restituisce
+        // '+7h rispetto all'Italia': qui basta '+7h'. 'Roma / Italia'
+        // diventa 'Roma': nella nota corta basta la citta'.
+        const shortZone = tz => this.zoneShort(tz).replace(/h rispetto all.?Italia.*$/, 'h').split(' /')[0];
+        return `Viaggio ${fmtDate(dep.date)} ${dep.time} ${shortZone(dep.tz)} \u2192 ${fmtDate(arr.date)} ${arr.time} ${shortZone(arr.tz)} (${String(totalHours).replace('.', ',')}h)`;
     }
 };
 

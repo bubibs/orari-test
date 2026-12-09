@@ -1984,14 +1984,21 @@ const Viaggio = {
         };
     },
 
-    // Riga da aggiungere alle note del report, cosi' il viaggio resta
-    // leggibile anche dopo la sincronizzazione cloud.
+    // Riga breve da aggiungere alle note del report, cosi' il viaggio
+    // resta leggibile anche dopo la sincronizzazione cloud. Corta di
+    // proposito: nel PDF la colonna Note e' stretta e la riga lunga
+    // usciva dal riquadro. Senza emoji: jsPDF misura male la loro
+    // larghezza e il testo non va a capo.
     notesLine(dep, arr, totalHours) {
         const fmtDate = ds => {
             const [y, m, d] = ds.split('-').map(Number);
-            return `${d}/${m}/${y}`;
+            return `${d}/${m}`;
         };
-        return `\u2708\ufe0f Viaggio: partenza ${fmtDate(dep.date)} ore ${dep.time} (${this.zoneShort(dep.tz)}) \u2192 arrivo ${fmtDate(arr.date)} ore ${arr.time} (${this.zoneShort(arr.tz)}); ${String(totalHours).replace('.', ',')}h totali, divise sui giorni.`;
+        // Per i fusi personalizzati zoneShort restituisce
+        // '+7h rispetto all'Italia': qui basta '+7h'. 'Roma / Italia'
+        // diventa 'Roma': nella nota corta basta la citta'.
+        const shortZone = tz => this.zoneShort(tz).replace(/h rispetto all.?Italia.*$/, 'h').split(' /')[0];
+        return `Viaggio ${fmtDate(dep.date)} ${dep.time} ${shortZone(dep.tz)} \u2192 ${fmtDate(arr.date)} ${arr.time} ${shortZone(arr.tz)} (${String(totalHours).replace('.', ',')}h)`;
     }
 };
 
@@ -5300,16 +5307,16 @@ class App {
 
     // Mostra/nasconde i campi viaggio, disattiva gli orari normali quando
     // il viaggio e' attivo (le ore arrivano dal viaggio) e aggiorna il riepilogo.
+    // La pausa mensa resta invece sempre attiva: prima veniva disabilitata
+    // in modalita' viaggio e, se era spuntata, non si poteva piu' togliere.
     updateTravelUI() {
         const active = this.isTravelMode();
         const fields = document.getElementById('travel-fields');
         if (fields) fields.style.display = active ? '' : 'none';
         const startEl = document.getElementById('field-start');
         const endEl = document.getElementById('field-end');
-        const lunchEl = document.getElementById('field-lunch');
         if (startEl) startEl.disabled = active;
         if (endEl) endEl.disabled = active;
-        if (lunchEl) lunchEl.disabled = active;
         for (const prefix of ['dep', 'arr']) {
             const sel = document.getElementById(`field-${prefix}-tz`);
             const custom = document.getElementById(`field-${prefix}-tz-custom`);
@@ -5466,7 +5473,10 @@ class App {
                     overtime25: s.overtime25.toFixed(2),
                     overtime50: s.overtime50.toFixed(2),
                     absence: '',
-                    lunchBreak: false,
+                    // La scelta della pausa mensa e' dell'utente: le ore
+                    // del viaggio arrivano da partenza/arrivo, ma la
+                    // spunta va salvata come l'ha messa lui.
+                    lunchBreak: !!report.lunchBreak,
                     notes: baseNotes ? baseNotes + '\n' + notesLine : notesLine,
                     timestamp: report.timestamp,
                     travelId,
@@ -5792,6 +5802,17 @@ class App {
             const hoursDisplay = rHours > 0 ? rHours.toFixed(1) : (r.totalHours || '');
             const timeDisplay = (r.startTime && r.endTime) ? `${r.startTime}-${r.endTime}` : (isAbsence ? 'Giornata' : '');
 
+            // Le emoji (es. l'aeroplanino delle vecchie note viaggio)
+            // mandano in tilt la misura della larghezza in jsPDF: il testo
+            // non va a capo e esce dalla cella. Le togliamo solo nel PDF.
+            // La freccia -> non esiste nel font Helvetica del PDF e
+            // uscirebbe come carattere strano: diventa '->'. Le note
+            // salvate nell'app restano come sono.
+            const cleanNotes = String(r.notes || '')
+                .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
+                .replace(/\u2192/g, '->')
+                .replace(/\n{2,}/g, '\n').trim();
+
             return [
                 dateStr,
                 displayType,
@@ -5799,7 +5820,7 @@ class App {
                 timeDisplay,
                 hoursDisplay,
                 strText,
-                r.notes || ''
+                cleanNotes
             ];
         });
 
@@ -5808,8 +5829,10 @@ class App {
             body: tableBody,
             startY: 44,
             theme: 'grid',
-            styles: { fontSize: 8, cellPadding: 2 },
+            // Le note devono andare a capo dentro la cella, mai uscirne.
+            styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak', valign: 'top' },
             headStyles: { fillColor: [22, 163, 74] }, // Greenish header
+            columnStyles: { 6: { cellWidth: 'auto', overflow: 'linebreak' } },
             alternateRowStyles: { fillColor: [240, 240, 240] }
         });
 
@@ -5935,7 +5958,7 @@ class App {
         const result = this.generatePDFDoc(scope);
         if (!result) return;
 
-        const { filename, monthName, year, totals } = result;
+        const { filename, monthName, year } = result;
         this._pendingPDF = result; // solo in memoria, finche' si invia
 
         const emailTo = 'amministrazione@tecnosistem.com';
@@ -5948,9 +5971,9 @@ class App {
         const periodText = scope === 'month'
             ? `il Report del mese di ${monthName} ${year}`
             : `il Report dell'anno ${year}`;
-        const fmtH = h => String(Number(h || 0).toFixed(1)).replace('.', ',');
-        const summaryLine = `Riepilogo ore: ${fmtH(totals.totale)} h totali (ordinarie ${fmtH(totals.ordinarie)} h, straordinari 25% ${fmtH(totals.ot25)} h, 50% ${fmtH(totals.ot50)} h, ferie ${fmtH(totals.ferie)} h).`;
-        const emailBody = `ciao Simona ti inoltro ${periodText}, buona giornata.\n\n${senderName}\n\n${summaryLine}`;
+        // Corpo breve, senza riepilogo delle ore: Fabio non vuole il
+        // riepilogo nel testo della mail (il dettaglio resta nel PDF).
+        const emailBody = `ciao Simona ti inoltro ${periodText}, buona giornata.\n\n${senderName}`;
 
         const container = document.getElementById('user-modal-container') || document.body;
         document.getElementById('pdf-send-modal-overlay')?.remove();
