@@ -1141,7 +1141,10 @@ const Store = {
         const user = window.Auth ? window.Auth.getCurrentUser() : null;
         const isPrimary = !user || user.isPrimary;
 
-        // Nuovi utenti partono rigorosamente con parametri a 0. L'utente principale mantiene i suoi parametri.
+        // Nuovi utenti partono con paga base/oraria e tasse a 0, ma con le
+        // diarie di trasferta già uguali a quelle di Fabio (rientro 30 €,
+        // notte 60 €, estero 105 €), presenti in tutti i mesi tramite
+        // questi default. L'utente principale mantiene i suoi parametri.
         const defaults = isPrimary ? {
             baseSalary: 3480.76,
             hourlyRate: 17.23,
@@ -1152,9 +1155,9 @@ const Store = {
         } : {
             baseSalary: 0,
             hourlyRate: 0,
-            allowanceReturn: 0,
-            allowanceOvernight: 0,
-            allowanceForeign: 0,
+            allowanceReturn: 30.00,
+            allowanceOvernight: 60.00,
+            allowanceForeign: 105.00,
             taxRate: 0
         };
 
@@ -1687,7 +1690,8 @@ const AI = {
         const q = (query || '').trim().toLowerCase();
         if (!q) {
             return {
-                text: "Ciao! Sono il tuo assistente AI Tecnosistem. Chiedimi un riepilogo delle tue ore, come recuperare i dati sul cloud, la stima dello stipendio o di compilare un report!"
+                text: "Ciao! Sono il tuo assistente AI Tecnosistem. Chiedimi un riepilogo delle tue ore, come recuperare i dati sul cloud, la stima dello stipendio o di compilare un report!",
+                source: 'locale'
             };
         }
 
@@ -1698,19 +1702,47 @@ const AI = {
         const settings = store ? store.getSettings(currentMonth) : {};
 
         // Se l'utente ha inserito una chiave Gemini API, prova la chiamata Generativa con contesto
-        if (apiKey && apiKey.startsWith('AIza')) {
+        if (apiKey) {
+            if (!apiKey.startsWith('AIza')) {
+                // Chiave presente ma in formato non valido: errore VISIBILE,
+                // poi risposta locale (mai un fallback silenzioso).
+                const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
+                this.addToHistory('user', query);
+                if (localResult && localResult.text) {
+                    this.addToHistory('model', localResult.text);
+                }
+                if (localResult) {
+                    localResult.source = 'locale';
+                    localResult.geminiError = 'Chiave Gemini non valida: deve iniziare con "AIza". Controlla la chiave in "Configura API Gemini".';
+                }
+                return localResult;
+            }
             try {
                 this.addToHistory('user', query);
                 const result = await this.callGemini(query, apiKey, { reports, settings, currentUser, currentMonth });
                 if (result && result.text) {
                     this.addToHistory('model', result.text);
                 }
+                if (result) result.source = 'gemini';
                 return result;
             } catch (err) {
-                console.warn("Fallback su motore AI locale:", err);
+                console.warn("Gemini non disponibile, uso il motore locale:", err);
                 if (this.conversationHistory.length > 0 && this.conversationHistory[this.conversationHistory.length - 1].role === 'user') {
                     this.conversationHistory.pop();
                 }
+                // Errore VISIBILE invece di ricadere in silenzio: la risposta
+                // locale arriva comunque, ma l'utente vede che Gemini non ha
+                // risposto e perché.
+                const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
+                this.addToHistory('user', query);
+                if (localResult && localResult.text) {
+                    this.addToHistory('model', localResult.text);
+                }
+                if (localResult) {
+                    localResult.source = 'locale';
+                    localResult.geminiError = 'Gemini non ha risposto (' + (err && err.message ? err.message : 'errore di rete') + '). Qui sotto la risposta calcolata con le regole locali dai tuoi dati.';
+                }
+                return localResult;
             }
         }
 
@@ -1720,6 +1752,7 @@ const AI = {
         if (localResult && localResult.text) {
             this.addToHistory('model', localResult.text);
         }
+        if (localResult) localResult.source = 'locale';
         return localResult;
     },
 
@@ -2458,76 +2491,130 @@ const AI = {
         };
     },
 
-    // Integrazione Google Gemini API con memoria conversazionale
+    // Integrazione Google Gemini API con memoria conversazionale.
+    // Modelli correnti verificati a dicembre 2026: 3-flash-preview
+    // (principale) e 2.5-flash-lite (riserva, ancora disponibile).
+    // I vecchi modelli 2.0-flash (spento 1 giugno 2026) e 1.5-flash
+    // (ritirato) davano solo 404 e facevano fallire ogni domanda due volte.
     async callGemini(query, apiKey, context) {
-        const modelName = 'gemini-2.0-flash';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-        
+        const primaryModel = 'gemini-3-flash-preview';
+        const fallbackModel = 'gemini-2.5-flash-lite';
+        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth);
+
         const systemPrompt = `Sei l'assistente virtuale ufficiale della web app Orari TS per l'azienda Tecnosistem (impianti e automazione).
 L'utente connesso è: ${context.currentUser ? context.currentUser.name : 'Fabio Sandrini'} (${context.currentUser && context.currentUser.isPrimary ? 'Amministratore' : 'Utente Standard'}).
-Contesto attuale:
-- Totale report registrati: ${context.reports.length}
-- Mese corrente: ${context.currentMonth}
-- Paga base mensile: € ${context.settings.baseSalary || 3480.76}
-- Paga oraria: € ${context.settings.hourlyRate || 17.23}
+Dati reali dell'utente per il mese ${context.currentMonth} (calcolati dai report registrati: usa SOLO questi numeri per le domande sulle ore e non inventare altri valori):
+${dataSummary}
+- Totale report registrati: ${(context.reports || []).length}
+- Paga base mensile: € ${context.settings.baseSalary || 0}
+- Paga oraria: € ${context.settings.hourlyRate || 0}
 - Diaria trasferta rientro: € 30, notte: € 60, estero: € 105.
 Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'utente chiede come recuperare i dati o salvare, ricordagli che i dati sono sincronizzati sul cloud Google Sheets aziendale e possono essere sincronizzati con un tocco.`;
 
-        // Costruisci contenuti con cronologia
-        const contents = [];
-        
-        // Messaggio di sistema / primo contesto
-        contents.push({
-            role: "user",
-            parts: [{ text: systemPrompt }]
-        });
-        contents.push({
-            role: "model",
-            parts: [{ text: "Ricevuto! Sono l'assistente virtuale di Orari TS. Come posso aiutarti oggi?" }]
-        });
-
-        // Cronologia recente
-        if (this.conversationHistory && this.conversationHistory.length > 0) {
-            this.conversationHistory.slice(-6).forEach(h => {
-                contents.push({
-                    role: h.role === 'model' ? 'model' : 'user',
-                    parts: [{ text: h.text }]
-                });
-            });
+        // Cronologia recente, senza ripetere la domanda corrente (già
+        // aggiunta alla cronologia da ask() prima della chiamata).
+        const history = (this.conversationHistory || []).slice(-6);
+        if (history.length > 0 && history[history.length - 1].role === 'user' && history[history.length - 1].text === query) {
+            history.pop();
         }
-
-        // Domanda corrente
+        const contents = [];
+        history.forEach(h => {
+            contents.push({
+                role: h.role === 'model' ? 'model' : 'user',
+                parts: [{ text: h.text }]
+            });
+        });
         contents.push({
             role: "user",
             parts: [{ text: query }]
         });
 
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents })
-        });
-
-        if (!res.ok) {
-            // Fallback al modello 1.5-flash se 2.0 non disponibile con quella chiave
-            const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
-            const fbRes = await fetch(fallbackUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: systemPrompt + "\n\n" + query }] }] })
-            });
-            const fbData = await fbRes.json();
-            if (fbData.candidates && fbData.candidates[0]?.content?.parts[0]?.text) {
-                return { text: fbData.candidates[0].content.parts[0].text };
+        const callModel = async (modelName) => {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 15000);
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        contents
+                    }),
+                    signal: controller.signal
+                });
+                if (!res.ok) {
+                    const err = new Error(this.geminiHttpError(res.status));
+                    err.status = res.status;
+                    throw err;
+                }
+                const data = await res.json();
+                const text = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+                if (!text) throw new Error('Risposta Gemini vuota.');
+                return { text, model: modelName };
+            } catch (e) {
+                if (e && e.name === 'AbortError') throw new Error('timeout di 15 secondi superato.');
+                throw e;
+            } finally {
+                clearTimeout(timeoutId);
             }
-            throw new Error("Errore API Gemini");
-        }
+        };
 
-        const data = await res.json();
-        if (data.candidates && data.candidates[0]?.content?.parts[0]?.text) {
-            return { text: data.candidates[0].content.parts[0].text };
+        try {
+            return await callModel(primaryModel);
+        } catch (primaryErr) {
+            // Chiave non valida o quota esaurita: il modello di riserva
+            // fallirebbe allo stesso modo, non ha senso ritentare.
+            if (primaryErr && (primaryErr.status === 400 || primaryErr.status === 401 || primaryErr.status === 403 || primaryErr.status === 429)) {
+                throw primaryErr;
+            }
+            console.warn('Modello Gemini principale non disponibile, provo il modello di riserva:', primaryErr);
+            return await callModel(fallbackModel);
         }
-        throw new Error("Risposta Gemini vuota");
+    },
+
+    // Messaggio d'errore leggibile in base allo stato HTTP di Gemini.
+    geminiHttpError(status) {
+        if (status === 400 || status === 401 || status === 403) return 'chiave Gemini non valida o senza permessi (errore ' + status + '). Controlla la chiave in "Configura API Gemini".';
+        if (status === 404) return 'modello Gemini non disponibile (errore 404).';
+        if (status === 429) return 'quota Gemini esaurita (errore 429). Riprova più tardi.';
+        return 'errore HTTP ' + status + ' da Gemini.';
+    },
+
+    // Riepilogo aggregato dei report dell'utente per il mese: solo numeri
+    // totali, mai le righe grezze (privacy e dimensione del prompt).
+    buildGeminiDataSummary(reports, settings, monthStr) {
+        const monthReports = (reports || []).filter(r => r.date && r.date.startsWith(monthStr));
+        let totalHours = 0, ot25 = 0, ot50 = 0, daysWorked = 0, absences = 0;
+        let rientro = 0, notte = 0, estero = 0;
+        monthReports.forEach(r => {
+            totalHours += parseFloat(r.totalHours) || 0;
+            ot25 += parseFloat(r.overtime25) || 0;
+            ot50 += parseFloat(r.overtime50) || 0;
+            if (r.absence) { absences++; return; }
+            if ((parseFloat(r.totalHours) || 0) > 0) daysWorked++;
+            if (r.type === 'trasferta_rientro') rientro++;
+            if (r.type === 'trasferta_notte') notte++;
+            if (r.type === 'trasferta_estero') estero++;
+        });
+        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale).
+        let missingDays = 0;
+        const year = parseInt(monthStr.split('-')[0], 10);
+        const month = parseInt(monthStr.split('-')[1], 10) - 1;
+        const today = new Date();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
+        const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
+        for (let d = 1; d <= maxDay; d++) {
+            const dayOfWeek = new Date(year, month, d).getDay();
+            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) missingDays++;
+        }
+        return `- Giorni lavorati: ${daysWorked}
+- Ore totali: ${totalHours.toFixed(1)}
+- Straordinari: ${(ot25 + ot50).toFixed(1)} ore (${ot25.toFixed(1)}h al 25%, ${ot50.toFixed(1)}h al 50%)
+- Trasferte: ${rientro + notte + estero} (rientro: ${rientro}, notte: ${notte}, estero: ${estero})
+- Giorni di assenza/ferie: ${absences}
+- Giorni feriali mancanti senza report: ${missingDays}`;
     }
 };
 
@@ -5391,7 +5478,20 @@ ${emailBody}`
                 .replace(/\*([^\*\n]+?)\*/g, '<em>$1</em>')
                 .replace(/\n/g, '<br>');
 
-            botDiv.innerHTML = formatted;
+            // Etichetta visibile della fonte: Gemini o motore locale, così
+            // si vede sempre da dove arriva la risposta. Se Gemini ha
+            // fallito, l'errore viene mostrato qui sopra la risposta locale.
+            let sourceBadge = '';
+            if (res.source === 'gemini') {
+                sourceBadge = `<div style="font-size:0.72rem; color:#fbbf24; margin-bottom:6px;">✨ Risposta Gemini${res.model ? ' · ' + res.model : ''}</div>`;
+            } else if (res.source === 'locale') {
+                sourceBadge = `<div style="font-size:0.72rem; color:#94a3b8; margin-bottom:6px;">📱 Risposta locale — calcolata dai tuoi dati su questo dispositivo</div>`;
+            }
+            if (res.geminiError) {
+                sourceBadge += `<div style="font-size:0.8rem; color:#fca5a5; margin-bottom:6px;">⚠️ ${res.geminiError}</div>`;
+            }
+
+            botDiv.innerHTML = sourceBadge + formatted;
 
             // Se l'AI propone un'azione rapida
             if (res.action) {
@@ -5430,6 +5530,21 @@ ${emailBody}`
             this.closeAIAssistant();
             this.navigate('history');
             this.sync();
+        } else if (action.type === 'sync') {
+            // Pulsante AI "Sincronizza Dati dal Cloud Ora": lancia la
+            // sincronizzazione cloud vera (stessa di icona nuvola).
+            this.closeAIAssistant();
+            this.sync();
+            this.showToast('Sincronizzazione cloud avviata.', 'info');
+        } else if (action.type === 'user_menu') {
+            // Pulsante AI "Apri Menu Profilo": apre il menu profilo; se
+            // non c'è un utente loggato, porta alla schermata di accesso.
+            this.closeAIAssistant();
+            if (Auth.getCurrentUser()) {
+                this.toggleUserMenu();
+            } else {
+                this.navigate('login');
+            }
         }
     }
 
@@ -5570,7 +5685,7 @@ ${emailBody}`
                     </div>
                     <h3 style="margin:0; font-size:1.2rem; color:var(--text); font-weight:700;">Configurazione Stipendio</h3>
                     <p style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">
-                        Benvenuto <strong>${user.name || user.username}</strong>! I tuoi parametri di calcolo sono attualmente impostati a <strong>0.00 €</strong>. Puoi configurarli ora o modificarli in seguito dalla sezione Stipendio.
+                        Benvenuto <strong>${user.name || user.username}</strong>! Paga base e paga oraria partono da <strong>0.00 €</strong>; le diarie di trasferta sono già impostate a <strong>30/60/105 €</strong> (rientro/notte/estero), come quelle di Fabio. Puoi modificarle ora o in seguito dalla sezione Stipendio.
                     </p>
                 </div>
 
@@ -5586,15 +5701,15 @@ ${emailBody}`
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Diaria Rientro (€)</label>
-                            <input type="number" id="onb-allowance-return" step="0.01" placeholder="0.00" value="0.00" style="font-size:0.9rem; padding:8px;">
+                            <input type="number" id="onb-allowance-return" step="0.01" placeholder="30.00" value="30.00" style="font-size:0.9rem; padding:8px;">
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Diaria Notte (€)</label>
-                            <input type="number" id="onb-allowance-overnight" step="0.01" placeholder="0.00" value="0.00" style="font-size:0.9rem; padding:8px;">
+                            <input type="number" id="onb-allowance-overnight" step="0.01" placeholder="60.00" value="60.00" style="font-size:0.9rem; padding:8px;">
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Diaria Estero (€)</label>
-                            <input type="number" id="onb-allowance-foreign" step="0.01" placeholder="0.00" value="0.00" style="font-size:0.9rem; padding:8px;">
+                            <input type="number" id="onb-allowance-foreign" step="0.01" placeholder="105.00" value="105.00" style="font-size:0.9rem; padding:8px;">
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Aliquota Tasse (%)</label>
@@ -5607,7 +5722,7 @@ ${emailBody}`
                             <i class="ph ph-check-circle"></i> Salva Parametri Personali
                         </button>
                         <button type="button" class="btn" style="background:rgba(255,255,255,0.08); font-size:0.85rem; padding:9px;" onclick="document.getElementById('salary-onboarding-modal-overlay').remove()">
-                            Salta per ora (lascia a 0.00 €)
+                            Salta per ora (paga a 0,00 €, diarie 30/60/105 €)
                         </button>
                     </div>
                 </form>

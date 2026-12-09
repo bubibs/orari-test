@@ -33,7 +33,8 @@ export const AI = {
         const q = (query || '').trim().toLowerCase();
         if (!q) {
             return {
-                text: "Ciao! Sono il tuo assistente AI Tecnosistem. Chiedimi un riepilogo delle tue ore, come recuperare i dati sul cloud, la stima dello stipendio o di compilare un report!"
+                text: "Ciao! Sono il tuo assistente AI Tecnosistem. Chiedimi un riepilogo delle tue ore, come recuperare i dati sul cloud, la stima dello stipendio o di compilare un report!",
+                source: 'locale'
             };
         }
 
@@ -44,19 +45,47 @@ export const AI = {
         const settings = store ? store.getSettings(currentMonth) : {};
 
         // Se l'utente ha inserito una chiave Gemini API, prova la chiamata Generativa con contesto
-        if (apiKey && apiKey.startsWith('AIza')) {
+        if (apiKey) {
+            if (!apiKey.startsWith('AIza')) {
+                // Chiave presente ma in formato non valido: errore VISIBILE,
+                // poi risposta locale (mai un fallback silenzioso).
+                const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
+                this.addToHistory('user', query);
+                if (localResult && localResult.text) {
+                    this.addToHistory('model', localResult.text);
+                }
+                if (localResult) {
+                    localResult.source = 'locale';
+                    localResult.geminiError = 'Chiave Gemini non valida: deve iniziare con "AIza". Controlla la chiave in "Configura API Gemini".';
+                }
+                return localResult;
+            }
             try {
                 this.addToHistory('user', query);
                 const result = await this.callGemini(query, apiKey, { reports, settings, currentUser, currentMonth });
                 if (result && result.text) {
                     this.addToHistory('model', result.text);
                 }
+                if (result) result.source = 'gemini';
                 return result;
             } catch (err) {
-                console.warn("Fallback su motore AI locale:", err);
+                console.warn("Gemini non disponibile, uso il motore locale:", err);
                 if (this.conversationHistory.length > 0 && this.conversationHistory[this.conversationHistory.length - 1].role === 'user') {
                     this.conversationHistory.pop();
                 }
+                // Errore VISIBILE invece di ricadere in silenzio: la risposta
+                // locale arriva comunque, ma l'utente vede che Gemini non ha
+                // risposto e perché.
+                const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
+                this.addToHistory('user', query);
+                if (localResult && localResult.text) {
+                    this.addToHistory('model', localResult.text);
+                }
+                if (localResult) {
+                    localResult.source = 'locale';
+                    localResult.geminiError = 'Gemini non ha risposto (' + (err && err.message ? err.message : 'errore di rete') + '). Qui sotto la risposta calcolata con le regole locali dai tuoi dati.';
+                }
+                return localResult;
             }
         }
 
@@ -66,6 +95,7 @@ export const AI = {
         if (localResult && localResult.text) {
             this.addToHistory('model', localResult.text);
         }
+        if (localResult) localResult.source = 'locale';
         return localResult;
     },
 
@@ -804,75 +834,129 @@ export const AI = {
         };
     },
 
-    // Integrazione Google Gemini API con memoria conversazionale
+    // Integrazione Google Gemini API con memoria conversazionale.
+    // Modelli correnti verificati a dicembre 2026: 3-flash-preview
+    // (principale) e 2.5-flash-lite (riserva, ancora disponibile).
+    // I vecchi modelli 2.0-flash (spento 1 giugno 2026) e 1.5-flash
+    // (ritirato) davano solo 404 e facevano fallire ogni domanda due volte.
     async callGemini(query, apiKey, context) {
-        const modelName = 'gemini-2.0-flash';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-        
+        const primaryModel = 'gemini-3-flash-preview';
+        const fallbackModel = 'gemini-2.5-flash-lite';
+        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth);
+
         const systemPrompt = `Sei l'assistente virtuale ufficiale della web app Orari TS per l'azienda Tecnosistem (impianti e automazione).
 L'utente connesso è: ${context.currentUser ? context.currentUser.name : 'Fabio Sandrini'} (${context.currentUser && context.currentUser.isPrimary ? 'Amministratore' : 'Utente Standard'}).
-Contesto attuale:
-- Totale report registrati: ${context.reports.length}
-- Mese corrente: ${context.currentMonth}
-- Paga base mensile: € ${context.settings.baseSalary || 3480.76}
-- Paga oraria: € ${context.settings.hourlyRate || 17.23}
+Dati reali dell'utente per il mese ${context.currentMonth} (calcolati dai report registrati: usa SOLO questi numeri per le domande sulle ore e non inventare altri valori):
+${dataSummary}
+- Totale report registrati: ${(context.reports || []).length}
+- Paga base mensile: € ${context.settings.baseSalary || 0}
+- Paga oraria: € ${context.settings.hourlyRate || 0}
 - Diaria trasferta rientro: € 30, notte: € 60, estero: € 105.
 Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'utente chiede come recuperare i dati o salvare, ricordagli che i dati sono sincronizzati sul cloud Google Sheets aziendale e possono essere sincronizzati con un tocco.`;
 
-        // Costruisci contenuti con cronologia
-        const contents = [];
-        
-        // Messaggio di sistema / primo contesto
-        contents.push({
-            role: "user",
-            parts: [{ text: systemPrompt }]
-        });
-        contents.push({
-            role: "model",
-            parts: [{ text: "Ricevuto! Sono l'assistente virtuale di Orari TS. Come posso aiutarti oggi?" }]
-        });
-
-        // Cronologia recente
-        if (this.conversationHistory && this.conversationHistory.length > 0) {
-            this.conversationHistory.slice(-6).forEach(h => {
-                contents.push({
-                    role: h.role === 'model' ? 'model' : 'user',
-                    parts: [{ text: h.text }]
-                });
-            });
+        // Cronologia recente, senza ripetere la domanda corrente (già
+        // aggiunta alla cronologia da ask() prima della chiamata).
+        const history = (this.conversationHistory || []).slice(-6);
+        if (history.length > 0 && history[history.length - 1].role === 'user' && history[history.length - 1].text === query) {
+            history.pop();
         }
-
-        // Domanda corrente
+        const contents = [];
+        history.forEach(h => {
+            contents.push({
+                role: h.role === 'model' ? 'model' : 'user',
+                parts: [{ text: h.text }]
+            });
+        });
         contents.push({
             role: "user",
             parts: [{ text: query }]
         });
 
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents })
-        });
-
-        if (!res.ok) {
-            // Fallback al modello 1.5-flash se 2.0 non disponibile con quella chiave
-            const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
-            const fbRes = await fetch(fallbackUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: systemPrompt + "\n\n" + query }] }] })
-            });
-            const fbData = await fbRes.json();
-            if (fbData.candidates && fbData.candidates[0]?.content?.parts[0]?.text) {
-                return { text: fbData.candidates[0].content.parts[0].text };
+        const callModel = async (modelName) => {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 15000);
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        contents
+                    }),
+                    signal: controller.signal
+                });
+                if (!res.ok) {
+                    const err = new Error(this.geminiHttpError(res.status));
+                    err.status = res.status;
+                    throw err;
+                }
+                const data = await res.json();
+                const text = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+                if (!text) throw new Error('Risposta Gemini vuota.');
+                return { text, model: modelName };
+            } catch (e) {
+                if (e && e.name === 'AbortError') throw new Error('timeout di 15 secondi superato.');
+                throw e;
+            } finally {
+                clearTimeout(timeoutId);
             }
-            throw new Error("Errore API Gemini");
-        }
+        };
 
-        const data = await res.json();
-        if (data.candidates && data.candidates[0]?.content?.parts[0]?.text) {
-            return { text: data.candidates[0].content.parts[0].text };
+        try {
+            return await callModel(primaryModel);
+        } catch (primaryErr) {
+            // Chiave non valida o quota esaurita: il modello di riserva
+            // fallirebbe allo stesso modo, non ha senso ritentare.
+            if (primaryErr && (primaryErr.status === 400 || primaryErr.status === 401 || primaryErr.status === 403 || primaryErr.status === 429)) {
+                throw primaryErr;
+            }
+            console.warn('Modello Gemini principale non disponibile, provo il modello di riserva:', primaryErr);
+            return await callModel(fallbackModel);
         }
-        throw new Error("Risposta Gemini vuota");
+    },
+
+    // Messaggio d'errore leggibile in base allo stato HTTP di Gemini.
+    geminiHttpError(status) {
+        if (status === 400 || status === 401 || status === 403) return 'chiave Gemini non valida o senza permessi (errore ' + status + '). Controlla la chiave in "Configura API Gemini".';
+        if (status === 404) return 'modello Gemini non disponibile (errore 404).';
+        if (status === 429) return 'quota Gemini esaurita (errore 429). Riprova più tardi.';
+        return 'errore HTTP ' + status + ' da Gemini.';
+    },
+
+    // Riepilogo aggregato dei report dell'utente per il mese: solo numeri
+    // totali, mai le righe grezze (privacy e dimensione del prompt).
+    buildGeminiDataSummary(reports, settings, monthStr) {
+        const monthReports = (reports || []).filter(r => r.date && r.date.startsWith(monthStr));
+        let totalHours = 0, ot25 = 0, ot50 = 0, daysWorked = 0, absences = 0;
+        let rientro = 0, notte = 0, estero = 0;
+        monthReports.forEach(r => {
+            totalHours += parseFloat(r.totalHours) || 0;
+            ot25 += parseFloat(r.overtime25) || 0;
+            ot50 += parseFloat(r.overtime50) || 0;
+            if (r.absence) { absences++; return; }
+            if ((parseFloat(r.totalHours) || 0) > 0) daysWorked++;
+            if (r.type === 'trasferta_rientro') rientro++;
+            if (r.type === 'trasferta_notte') notte++;
+            if (r.type === 'trasferta_estero') estero++;
+        });
+        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale).
+        let missingDays = 0;
+        const year = parseInt(monthStr.split('-')[0], 10);
+        const month = parseInt(monthStr.split('-')[1], 10) - 1;
+        const today = new Date();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
+        const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
+        for (let d = 1; d <= maxDay; d++) {
+            const dayOfWeek = new Date(year, month, d).getDay();
+            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) missingDays++;
+        }
+        return `- Giorni lavorati: ${daysWorked}
+- Ore totali: ${totalHours.toFixed(1)}
+- Straordinari: ${(ot25 + ot50).toFixed(1)} ore (${ot25.toFixed(1)}h al 25%, ${ot50.toFixed(1)}h al 50%)
+- Trasferte: ${rientro + notte + estero} (rientro: ${rientro}, notte: ${notte}, estero: ${estero})
+- Giorni di assenza/ferie: ${absences}
+- Giorni feriali mancanti senza report: ${missingDays}`;
     }
 };

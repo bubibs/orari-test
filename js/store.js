@@ -106,7 +106,10 @@ export const Store = {
         const user = window.Auth ? window.Auth.getCurrentUser() : null;
         const isPrimary = !user || user.isPrimary;
 
-        // Nuovi utenti partono rigorosamente con parametri a 0. L'utente principale mantiene i suoi parametri.
+        // Nuovi utenti partono con paga base/oraria e tasse a 0, ma con le
+        // diarie di trasferta già uguali a quelle di Fabio (rientro 30 €,
+        // notte 60 €, estero 105 €), presenti in tutti i mesi tramite
+        // questi default. L'utente principale mantiene i suoi parametri.
         const defaults = isPrimary ? {
             baseSalary: 3480.76,
             hourlyRate: 17.23,
@@ -117,9 +120,9 @@ export const Store = {
         } : {
             baseSalary: 0,
             hourlyRate: 0,
-            allowanceReturn: 0,
-            allowanceOvernight: 0,
-            allowanceForeign: 0,
+            allowanceReturn: 30.00,
+            allowanceOvernight: 60.00,
+            allowanceForeign: 105.00,
             taxRate: 0
         };
 

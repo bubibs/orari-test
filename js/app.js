@@ -2567,7 +2567,20 @@ ${emailBody}`
                 .replace(/\*([^\*\n]+?)\*/g, '<em>$1</em>')
                 .replace(/\n/g, '<br>');
 
-            botDiv.innerHTML = formatted;
+            // Etichetta visibile della fonte: Gemini o motore locale, così
+            // si vede sempre da dove arriva la risposta. Se Gemini ha
+            // fallito, l'errore viene mostrato qui sopra la risposta locale.
+            let sourceBadge = '';
+            if (res.source === 'gemini') {
+                sourceBadge = `<div style="font-size:0.72rem; color:#fbbf24; margin-bottom:6px;">✨ Risposta Gemini${res.model ? ' · ' + res.model : ''}</div>`;
+            } else if (res.source === 'locale') {
+                sourceBadge = `<div style="font-size:0.72rem; color:#94a3b8; margin-bottom:6px;">📱 Risposta locale — calcolata dai tuoi dati su questo dispositivo</div>`;
+            }
+            if (res.geminiError) {
+                sourceBadge += `<div style="font-size:0.8rem; color:#fca5a5; margin-bottom:6px;">⚠️ ${res.geminiError}</div>`;
+            }
+
+            botDiv.innerHTML = sourceBadge + formatted;
 
             // Se l'AI propone un'azione rapida
             if (res.action) {
@@ -2606,6 +2619,21 @@ ${emailBody}`
             this.closeAIAssistant();
             this.navigate('history');
             this.sync();
+        } else if (action.type === 'sync') {
+            // Pulsante AI "Sincronizza Dati dal Cloud Ora": lancia la
+            // sincronizzazione cloud vera (stessa di icona nuvola).
+            this.closeAIAssistant();
+            this.sync();
+            this.showToast('Sincronizzazione cloud avviata.', 'info');
+        } else if (action.type === 'user_menu') {
+            // Pulsante AI "Apri Menu Profilo": apre il menu profilo; se
+            // non c'è un utente loggato, porta alla schermata di accesso.
+            this.closeAIAssistant();
+            if (Auth.getCurrentUser()) {
+                this.toggleUserMenu();
+            } else {
+                this.navigate('login');
+            }
         }
     }
 
@@ -2746,7 +2774,7 @@ ${emailBody}`
                     </div>
                     <h3 style="margin:0; font-size:1.2rem; color:var(--text); font-weight:700;">Configurazione Stipendio</h3>
                     <p style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">
-                        Benvenuto <strong>${user.name || user.username}</strong>! I tuoi parametri di calcolo sono attualmente impostati a <strong>0.00 €</strong>. Puoi configurarli ora o modificarli in seguito dalla sezione Stipendio.
+                        Benvenuto <strong>${user.name || user.username}</strong>! Paga base e paga oraria partono da <strong>0.00 €</strong>; le diarie di trasferta sono già impostate a <strong>30/60/105 €</strong> (rientro/notte/estero), come quelle di Fabio. Puoi modificarle ora o in seguito dalla sezione Stipendio.
                     </p>
                 </div>
 
@@ -2762,15 +2790,15 @@ ${emailBody}`
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Diaria Rientro (€)</label>
-                            <input type="number" id="onb-allowance-return" step="0.01" placeholder="0.00" value="0.00" style="font-size:0.9rem; padding:8px;">
+                            <input type="number" id="onb-allowance-return" step="0.01" placeholder="30.00" value="30.00" style="font-size:0.9rem; padding:8px;">
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Diaria Notte (€)</label>
-                            <input type="number" id="onb-allowance-overnight" step="0.01" placeholder="0.00" value="0.00" style="font-size:0.9rem; padding:8px;">
+                            <input type="number" id="onb-allowance-overnight" step="0.01" placeholder="60.00" value="60.00" style="font-size:0.9rem; padding:8px;">
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Diaria Estero (€)</label>
-                            <input type="number" id="onb-allowance-foreign" step="0.01" placeholder="0.00" value="0.00" style="font-size:0.9rem; padding:8px;">
+                            <input type="number" id="onb-allowance-foreign" step="0.01" placeholder="105.00" value="105.00" style="font-size:0.9rem; padding:8px;">
                         </div>
                         <div class="form-group" style="margin-bottom:10px;">
                             <label style="font-size:0.78rem; color:var(--text-muted);">Aliquota Tasse (%)</label>
@@ -2783,7 +2811,7 @@ ${emailBody}`
                             <i class="ph ph-check-circle"></i> Salva Parametri Personali
                         </button>
                         <button type="button" class="btn" style="background:rgba(255,255,255,0.08); font-size:0.85rem; padding:9px;" onclick="document.getElementById('salary-onboarding-modal-overlay').remove()">
-                            Salta per ora (lascia a 0.00 €)
+                            Salta per ora (paga a 0,00 €, diarie 30/60/105 €)
                         </button>
                     </div>
                 </form>
