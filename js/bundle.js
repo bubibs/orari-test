@@ -3299,22 +3299,31 @@ class App {
 
     async handleLoginSubmit(event) {
         event.preventDefault();
-        const identifier = document.getElementById('login-identifier')?.value;
-        const password = document.getElementById('login-password')?.value;
+        const submitBtn = event.target?.querySelector('button[type="submit"]');
+        // Anti doppio clic: se e' gia' in corso, ignora l'invio ripetuto.
+        if (submitBtn && submitBtn.dataset.loading === '1') return;
+        // Feedback immediato: il pulsante mostra subito che il clic e' stato preso
+        // mentre la sincronizzazione cloud (lenta) e' in corso.
+        this.setButtonLoading(submitBtn, true, 'Accesso in corso…');
+        try {
+            const identifier = document.getElementById('login-identifier')?.value;
+            const password = document.getElementById('login-password')?.value;
 
-        const res = await Auth.login(identifier, password);
-        if (!res.success) {
-            this.showToast(res.error, 'error');
-            return;
+            const res = await Auth.login(identifier, password);
+            if (!res.success) {
+                this.showToast(res.error, 'error');
+                return;
+            }
+
+            Store.init();
+            this.updateAuthUI(res.user);
+            this.navigate('home');
+            // Login silenzioso: niente toast di benvenuto, lo stato resta solo sull'icona cloud.
+            this.sync();
+        } finally {
+            // Riabilita sempre il pulsante, anche in caso di errore.
+            this.setButtonLoading(submitBtn, false);
         }
-
-        Store.init();
-        this.updateAuthUI(res.user);
-        this.navigate('home');
-        // Login silenzioso: niente toast di benvenuto, lo stato resta solo sull'icona cloud.
-        this.sync();
-
-        
     }
 
     async handleRegisterSubmit(event) {
@@ -3994,6 +4003,27 @@ class App {
             homeEl.textContent = info.text;
             homeEl.title = info.title;
         }
+    }
+
+    // Feedback immediato sui pulsanti: stato di caricamento + anti doppio clic.
+    // Salva il contenuto originale e lo ripristina sempre (successo o errore),
+    // cosi' il pulsante non resta mai bloccato.
+    setButtonLoading(btn, loading, loadingText) {
+        if (!btn) return false;
+        if (loading) {
+            if (btn.dataset.loading === '1') return false;
+            btn.dataset.loading = '1';
+            if (btn.dataset.originalHtml === undefined) btn.dataset.originalHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.classList.add('btn-loading');
+            btn.innerHTML = `<i class="ph ph-circle-notch"></i> ${loadingText || 'Attendere…'}`;
+            return true;
+        }
+        btn.dataset.loading = '0';
+        btn.disabled = false;
+        btn.classList.remove('btn-loading');
+        if (btn.dataset.originalHtml !== undefined) btn.innerHTML = btn.dataset.originalHtml;
+        return true;
     }
 
     showToast(msg, type = 'success', duration = 3000) {
@@ -5449,6 +5479,13 @@ ${emailBody}`
         e.preventDefault();
         const identifierRaw = document.getElementById('reset-req-identifier')?.value;
         if (!identifierRaw) return;
+        const submitBtn = e.target?.querySelector('button[type="submit"]');
+        // Anti doppio clic: se e' gia' in corso, ignora l'invio ripetuto.
+        if (submitBtn && submitBtn.dataset.loading === '1') return;
+        // Feedback immediato: il pulsante mostra subito che il clic e' stato preso
+        // mentre la sincronizzazione cloud (lenta) e' in corso.
+        this.setButtonLoading(submitBtn, true, 'Invio in corso…');
+        try {
         const identifier = identifierRaw.trim().toLowerCase();
 
         // Sincronizza gli utenti dal cloud PRIMA di cercare: in una scheda
@@ -5509,6 +5546,10 @@ ${emailBody}`
 
         document.getElementById('reset-request-modal-overlay')?.remove();
         this.showToast('Richiesta inviata all\'amministratore. Riceverai una password temporanea.', 'success');
+        } finally {
+            // Riabilita sempre il pulsante, anche in caso di errore.
+            this.setButtonLoading(submitBtn, false);
+        }
     }
 
     // Configurazione guidata parametri stipendio per nuovi utenti (default 0)

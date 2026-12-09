@@ -1285,3 +1285,11 @@ html, body {
         transition-duration: 0.01ms !important;
     }
 }
+
+/* Feedback immediato pulsanti: disabilitato + icona di caricamento animata */
+.btn:disabled { opacity: .6; cursor: wait; }
+.btn-loading .ph-circle-notch { display: inline-block; animation: btn-spin 1s linear infinite; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .btn-loading .ph-circle-notch { animation: none; }
+}
