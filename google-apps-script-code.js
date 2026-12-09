@@ -5,6 +5,7 @@ const SHEET_CONTACTS = "Contacts";
 const SHEET_SETTINGS = "Settings";
 const SHEET_USERS = "Users";
 const SHEET_RESET_REQUESTS = "ResetRequests";
+const SHEET_PUSH = "PushSubscriptions";
 
 // --- DO POST ---
 function doPost(e) {
@@ -24,6 +25,8 @@ function doPost(e) {
   if (action === 'saveUser') return saveUser(params);
   if (action === 'deleteUser') return deleteUser(params);
   if (action === 'saveResetRequest') return saveResetRequest(params);
+  if (action === 'savePushSubscription') return savePushSubscription(params);
+  if (action === 'getPushSubscriptions') return getPushSubscriptions(params);
   if (action === 'getResetRequests') return getResetRequests(params);
   if (action === 'updateResetRequest') return updateResetRequest(params);
 
@@ -40,6 +43,7 @@ function doGet(e) {
   if (action === 'ping') return ContentService.createTextOutput("pong");
   if (action === 'getData') return getData(e.parameter);
   if (action === 'getResetRequests') return getResetRequests(e.parameter);
+  if (action === 'getPushSubscriptions') return getPushSubscriptions(e.parameter);
 
   return ContentService.createTextOutput(JSON.stringify({success:false, error:'Unknown action'})).setMimeType(ContentService.MimeType.JSON);
 }
@@ -524,4 +528,176 @@ function updateResetRequest(params) {
     return ContentService.createTextOutput(JSON.stringify({success:true})).setMimeType(ContentService.MimeType.JSON);
   }
   return ContentService.createTextOutput(JSON.stringify({success:false, error: 'Request not found'})).setMimeType(ContentService.MimeType.JSON);
+}
+
+// --- PUSH SUBSCRIPTIONS (promemoria report ore 18:00) ---
+//
+// Le sottoscrizioni Web Push dei telefoni arrivano qui dal client
+// (API.savePushSubscription) e restano nel foglio PushSubscriptions.
+// Da sole non bastano: per inviare davvero la notifica ad app chiusa
+// serve il relay Cloudflare worker/push-relay.js (chiavi VAPID) e il
+// trigger giornaliero qui sotto. Senza relay, sendDailyReminders()
+// funziona in "dry run": registra nel log chi andrebbe avvisato, senza
+// inviare niente e senza inventare consegne.
+
+var PUSH_HEADERS = ['userId', 'userName', 'userEmail', 'endpoint', 'p256dh', 'auth', 'createdAt', 'updatedAt'];
+
+function savePushSubscription(params) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = getOrCreateSheet(ss, SHEET_PUSH);
+  ensureHeaders(sheet, PUSH_HEADERS);
+
+  const endpoint = String((params && params.endpoint) || '');
+  if (!endpoint) {
+    return ContentService.createTextOutput(JSON.stringify({success:false, error:'Missing endpoint'})).setMimeType(ContentService.MimeType.JSON);
+  }
+  const keys = (params && params.keys) || {};
+  const now = new Date().toISOString();
+  const data = sheet.getDataRange().getValues();
+  const rowIndex = data.findIndex(r => String(r[3]) === endpoint);
+  const row = [
+    params.userId || '',
+    params.userName || '',
+    (params.userEmail || '').toLowerCase(),
+    endpoint,
+    keys.p256dh || '',
+    keys.auth || '',
+    (rowIndex > -1 && data[rowIndex][6]) ? data[rowIndex][6] : now,
+    now
+  ];
+  if (rowIndex > -1) {
+    sheet.getRange(rowIndex + 1, 1, 1, row.length).setValues([row]);
+  } else {
+    sheet.appendRow(row);
+  }
+  return ContentService.createTextOutput(JSON.stringify({success:true})).setMimeType(ContentService.MimeType.JSON);
+}
+
+function getPushSubscriptions(params) {
+  params = params || {};
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = getOrCreateSheet(ss, SHEET_PUSH);
+  const data = sheet.getDataRange().getValues();
+  let subs = [];
+  if (data && data.length > 1) {
+    const headers = data.shift();
+    subs = data.map(row => {
+      const r = {};
+      headers.forEach((h, i) => r[h] = row[i]);
+      return {
+        userId: r.userId || '',
+        userName: r.userName || '',
+        userEmail: String(r.userEmail || '').toLowerCase(),
+        endpoint: r.endpoint || '',
+        keys: { p256dh: r.p256dh || '', auth: r.auth || '' }
+      };
+    }).filter(x => x.endpoint);
+  }
+  if (params.userId) {
+    subs = subs.filter(x => String(x.userId) === String(params.userId));
+  }
+  return ContentService.createTextOutput(JSON.stringify({success:true, subscriptions: subs})).setMimeType(ContentService.MimeType.JSON);
+}
+
+// --- PROMEMORIA GIORNALIERO ORE 18:00 ---
+//
+// Da lanciare con trigger temporale giornaliero alle 18:00 (fuso orario
+// dello script): installReminderTrigger() lo crea una volta sola.
+// Per ogni sottoscrizione push, controlla se l'utente ha gia' un report
+// oggi nel foglio Reports: se manca, lo mette nella lista degli avvisi.
+// Se nelle Proprieta' script sono impostati PUSH_RELAY_URL e
+// PUSH_RELAY_SECRET, la lista viene inviata al relay Cloudflare che
+// consegna le notifiche. Altrimenti resta in dry run (solo log).
+
+function sendDailyReminders() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+  const now = new Date();
+  const day = now.getDay(); // 0=dom, 6=sab
+  if (day === 0 || day === 6) {
+    Logger.log("PUSH: oggi e' fine settimana, nessun promemoria.");
+    return { success: true, sent: 0, skipped: 'weekend' };
+  }
+  const todayStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+
+  // Chi ha gia' compilato il report oggi (per userId o email).
+  const done = {};
+  try {
+    const sh = ss.getSheetByName(SHEET_REPORTS);
+    if (sh) {
+      const vals = sh.getDataRange().getValues();
+      if (vals.length > 1) {
+        const head = vals[0].map(h => String(h).toLowerCase().replace(/[^a-z0-9]/g, ''));
+        const di = head.indexOf('date');
+        const ui = head.indexOf('userid');
+        const ei = head.indexOf('useremail');
+        for (let i = 1; i < vals.length; i++) {
+          const row = vals[i];
+          let d = row[di];
+          if (d instanceof Date) d = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+          if (String(d) !== todayStr) continue;
+          if (ui > -1 && row[ui]) done[String(row[ui])] = true;
+          if (ei > -1 && row[ei]) done[String(row[ei]).toLowerCase()] = true;
+        }
+      }
+    }
+  } catch (e) {
+    Logger.log('PUSH: lettura Reports fallita: ' + e);
+  }
+
+  // Sottoscrizioni degli utenti che devono ancora compilare oggi.
+  const subs = JSON.parse(getPushSubscriptions({}).getContent()).subscriptions || [];
+  const toNotify = [];
+  const seen = {};
+  subs.forEach(sub => {
+    if (!sub.endpoint || !sub.keys || !sub.keys.p256dh) return;
+    if (done[String(sub.userId)] || done[String(sub.userEmail || '').toLowerCase()]) return;
+    if (seen[sub.endpoint]) return;
+    seen[sub.endpoint] = true;
+    toNotify.push({
+      userId: sub.userId,
+      userName: sub.userName,
+      endpoint: sub.endpoint,
+      keys: sub.keys,
+      title: 'Orari TS \u2014 Report di oggi',
+      body: 'Non hai ancora compilato il report di oggi (' + todayStr + '). Tocca qui per compilarlo.',
+      url: 'index.html?open=report&date=' + todayStr,
+      date: todayStr
+    });
+  });
+
+  const props = PropertiesService.getScriptProperties();
+  const relayUrl = props.getProperty('PUSH_RELAY_URL') || '';
+  const relaySecret = props.getProperty('PUSH_RELAY_SECRET') || '';
+  if (!relayUrl || !relaySecret) {
+    Logger.log('PUSH dry run ' + todayStr + ': ' + toNotify.length + ' utente/i da avvisare, relay non configurato (PUSH_RELAY_URL/PUSH_RELAY_SECRET mancanti). Nessuna notifica inviata.');
+    return { success: true, sent: 0, dryRun: true, pending: toNotify.length };
+  }
+
+  const resp = UrlFetchApp.fetch(relayUrl, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + relaySecret },
+    payload: JSON.stringify({ reminders: toNotify }),
+    muteHttpExceptions: true
+  });
+  Logger.log('PUSH relay ' + todayStr + ': HTTP ' + resp.getResponseCode() + ' ' + resp.getContentText());
+  return { success: true, sent: toNotify.length, relayStatus: resp.getResponseCode() };
+}
+
+// Crea (una volta sola) il trigger giornaliero ore 18:00 per
+// sendDailyReminders(). Eseguire una volta dall'editor Apps Script dopo
+// il deploy; i vecchi trigger duplicati vengono rimossi.
+function installReminderTrigger() {
+  const existing = ScriptApp.getProjectTriggers();
+  existing.forEach(t => {
+    if (t.getHandlerFunction() === 'sendDailyReminders') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('sendDailyReminders')
+    .timeBased()
+    .everyDays(1)
+    .atHour(18)
+    .inTimezone(Session.getScriptTimeZone())
+    .create();
+  Logger.log('PUSH: trigger giornaliero ore 18:00 installato per sendDailyReminders().');
 }

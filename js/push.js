@@ -1,0 +1,322 @@
+// --- Promemoria report ore 18:00 (notifiche) ---
+// Due livelli, in ordine di completezza:
+//
+// 1) PROMEMORIA LOCALE (funziona gia' ora, senza nient'altro):
+//    quando l'app e' aperta, alle 18:00 dei giorni lavorativi (lun-ven)
+//    controlla se il report di oggi e' compilato e, se manca, mostra una
+//    notifica dal service worker. Se l'app viene aperta dopo le 18:00, il
+//    controllo scatta subito all'avvio. Toccare la notifica apre l'app
+//    direttamente sulla compilazione del report di oggi.
+//    Limite onesto: se l'app e' chiusa, nessun timer gira e la notifica
+//    locale non puo' partire.
+//
+// 2) PUSH VERA (app chiusa): serve il pezzo server, vedi NOTIFICHE_PUSH.md:
+//    - una chiave pubblica VAPID qui sotto (PUSH_VAPID_PUBLIC_KEY),
+//    - il deploy di Apps Script con savePushSubscription (gia' nel repo),
+//    - il relay Cloudflare worker/push-relay.js con le chiavi VAPID,
+//    - il trigger giornaliero ore 18:00 in Apps Script.
+//    Finche' la chiave VAPID e' vuota, la sottoscrizione push non viene
+//    creata: il promemoria locale resta attivo e niente viene inventato.
+//
+// Su iPhone le notifiche web (anche push) arrivano solo se Orari TS e'
+// aggiunta alla schermata Home (Safari 16.4+); da Safari normale non
+// arrivano. Su Android e desktop funzionano dal browser.
+const PushReminder = {
+    // Chiave pubblica VAPID (base64url, 65 byte, punto P-256 non compresso).
+    // Si genera con: npx web-push generate-vapid-keys
+    // La chiave PRIVATA non va mai nel codice: va nei segreti del Worker.
+    // Finche' e' vuota, niente sottoscrizione push: solo promemoria locale.
+    VAPID_PUBLIC_KEY: '',
+
+    REMINDER_HOUR: 18,
+    CHECK_INTERVAL_MS: 5 * 60 * 1000,
+
+    _timer: null,
+    _interval: null,
+    _swRegistration: null,
+
+    // --- Utilita' date (ora locale del telefono) ---
+    todayStr(date) {
+        const d = date || new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    },
+
+    todayMonthStr(date) {
+        return this.todayStr(date).slice(0, 7);
+    },
+
+    isWorkDay(date) {
+        const day = (date || new Date()).getDay(); // 0=dom, 6=sab
+        return day >= 1 && day <= 5;
+    },
+
+    hasReportForDate(dateStr) {
+        try {
+            const reports = (window.Store && typeof window.Store.getReports === 'function')
+                ? window.Store.getReports() : [];
+            return reports.some(r => r && r.date === dateStr);
+        } catch (e) {
+            return false;
+        }
+    },
+
+    _currentUserId() {
+        try {
+            const u = (window.Auth && window.Auth.getCurrentUser) ? window.Auth.getCurrentUser() : null;
+            return (u && u.id) ? String(u.id) : 'anon';
+        } catch (e) {
+            return 'anon';
+        }
+    },
+
+    _shownKey(dateStr) {
+        return `tecnosistem_reminder_shown_${this._currentUserId()}_${dateStr}`;
+    },
+
+    wasShownToday(dateStr) {
+        try {
+            return localStorage.getItem(this._shownKey(dateStr || this.todayStr())) === '1';
+        } catch (e) {
+            return false;
+        }
+    },
+
+    markShownToday(dateStr) {
+        try {
+            localStorage.setItem(this._shownKey(dateStr || this.todayStr()), '1');
+        } catch (e) { /* storage non disponibile: il promemoria puo' ripetersi */ }
+    },
+
+    // --- Supporto e permesso ---
+    isSupported() {
+        return (typeof window !== 'undefined')
+            && ('serviceWorker' in navigator)
+            && ('PushManager' in window)
+            && ('Notification' in window);
+    },
+
+    permission() {
+        try {
+            return Notification.permission; // 'granted' | 'denied' | 'default'
+        } catch (e) {
+            return 'denied';
+        }
+    },
+
+    isIOS() {
+        return /iPad|iPhone|iPod/.test(navigator.userAgent || '')
+            || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    },
+
+    // --- Impostazione (salvata per utente, come le altre impostazioni) ---
+    currentSettings() {
+        try {
+            return (window.Store && typeof window.Store.getSettings === 'function')
+                ? window.Store.getSettings(this.todayMonthStr()) : {};
+        } catch (e) {
+            return {};
+        }
+    },
+
+    isEnabled() {
+        return this.currentSettings().reminderReport18 === true;
+    },
+
+    // --- Service worker ---
+    async ensureServiceWorker() {
+        if (!('serviceWorker' in navigator)) return null;
+        if (this._swRegistration) return this._swRegistration;
+        try {
+            // 'sw.js' relativo alla pagina: su GitHub Pages risolve in
+            // /orari-test/sw.js, con scope /orari-test/.
+            this._swRegistration = await navigator.serviceWorker.register('sw.js');
+            return this._swRegistration;
+        } catch (e) {
+            console.warn('Registrazione service worker fallita:', e);
+            return null;
+        }
+    },
+
+    async requestPermission() {
+        if (!('Notification' in window)) return 'denied';
+        try {
+            return await Notification.requestPermission();
+        } catch (e) {
+            return 'denied';
+        }
+    },
+
+    // --- Sottoscrizione push (solo se la chiave VAPID e' configurata) ---
+    _urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const rawData = atob(base64);
+        const outputArray = new Uint8Array(rawData.length);
+        for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+        return outputArray;
+    },
+
+    async getSubscription() {
+        try {
+            const reg = await this.ensureServiceWorker();
+            if (!reg || !reg.pushManager) return null;
+            return await reg.pushManager.getSubscription();
+        } catch (e) {
+            return null;
+        }
+    },
+
+    // Crea (o recupera) la sottoscrizione push e la invia al cloud.
+    // Ritorna { ok, reason } — reason: 'subscribed' | 'no-vapid' |
+    // 'no-permission' | 'unsupported' | 'failed'.
+    async subscribe() {
+        if (!this.isSupported()) return { ok: false, reason: 'unsupported' };
+        if (this.permission() !== 'granted') return { ok: false, reason: 'no-permission' };
+        if (!this.VAPID_PUBLIC_KEY) return { ok: false, reason: 'no-vapid' };
+        try {
+            const reg = await this.ensureServiceWorker();
+            if (!reg) return { ok: false, reason: 'failed' };
+            let sub = await reg.pushManager.getSubscription();
+            if (!sub) {
+                sub = await reg.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: this._urlBase64ToUint8Array(this.VAPID_PUBLIC_KEY)
+                });
+            }
+            // Salva in locale (per utente) e prova a inviarla al cloud.
+            // Il backend vecchio non ha l'azione savePushSubscription e
+            // risponde 'Unknown action': in quel caso la sottoscrizione
+            // resta in locale e verra' inviata dopo il deploy Apps Script.
+            try {
+                const key = (window.Store && window.Store.getUserKey)
+                    ? window.Store.getUserKey('tecnosistem_push_subscription')
+                    : 'tecnosistem_push_subscription';
+                localStorage.setItem(key, JSON.stringify(sub));
+            } catch (e) { /* ignora */ }
+            try {
+                if (window.API && typeof window.API.savePushSubscription === 'function') {
+                    await window.API.savePushSubscription(sub.toJSON ? sub.toJSON() : sub);
+                }
+            } catch (e) { /* il cloud la ricevera' dopo il deploy */ }
+            return { ok: true, reason: 'subscribed' };
+        } catch (e) {
+            console.warn('Sottoscrizione push fallita:', e);
+            return { ok: false, reason: 'failed' };
+        }
+    },
+
+    // Attiva il promemoria: registra il service worker e chiede il
+    // permesso (deve partire da un gesto dell'utente, es. il pulsante
+    // "Attiva notifiche"). Ritorna true solo se il permesso e' concesso.
+    async setEnabled(on) {
+        if (!on) return true;
+        if (!this.isSupported()) return false;
+        await this.ensureServiceWorker();
+        const perm = await this.requestPermission();
+        if (perm !== 'granted') return false;
+        // Sottoscrizione push best-effort: se la chiave VAPID non c'e'
+        // ancora, resta solo il promemoria locale (non e' un errore).
+        await this.subscribe();
+        this.schedule();
+        return true;
+    },
+
+    // --- Invio del promemoria locale ---
+    async showNotification(dateStr) {
+        const d = dateStr || this.todayStr();
+        const title = 'Orari TS — Report di oggi';
+        const body = `Non hai ancora compilato il report di oggi (${d}). Tocca qui per compilarlo.`;
+        const url = `index.html?open=report&date=${d}`;
+        const options = {
+            body,
+            icon: 'img/TS.png',
+            badge: 'img/TS.png',
+            tag: 'orari-report-reminder',
+            renotify: false,
+            data: { date: d, url }
+        };
+        try {
+            const reg = await this.ensureServiceWorker();
+            if (reg && typeof reg.showNotification === 'function') {
+                await reg.showNotification(title, options);
+                return true;
+            }
+        } catch (e) { /* ripiego sotto */ }
+        try {
+            // Ripiego senza service worker (app aperta).
+            // eslint-disable-next-line no-new
+            new Notification(title, options);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    },
+
+    // Controlla se oggi serve il promemoria e, se si', lo mostra.
+    // Ritorna: 'sent' | 'disabled' | 'no-permission' | 'not-workday' |
+    // 'done' (report gia' compilato) | 'already' (gia' mostrato oggi) |
+    // 'unsupported' | 'failed'.
+    async checkAndNotify(now) {
+        const date = now || new Date();
+        const dateStr = this.todayStr(date);
+        if (!this.isEnabled()) return 'disabled';
+        if (!this.isSupported()) return 'unsupported';
+        if (this.permission() !== 'granted') return 'no-permission';
+        if (!this.isWorkDay(date)) return 'not-workday';
+        if (this.hasReportForDate(dateStr)) return 'done';
+        if (this.wasShownToday(dateStr)) return 'already';
+        const shown = await this.showNotification(dateStr);
+        if (shown) {
+            this.markShownToday(dateStr);
+            return 'sent';
+        }
+        return 'failed';
+    },
+
+    _msUntilNextReminder(from) {
+        const now = from || new Date();
+        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), this.REMINDER_HOUR, 0, 0, 0);
+        if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
+        return target.getTime() - now.getTime();
+    },
+
+    // Programma il controllo: alle 18:00 in punto (se l'app e' aperta)
+    // piu' un controllo ogni 5 minuti per recuperare l'apertura dopo
+    // le 18:00. Idempotente: richiamarlo riprogramma da capo.
+    schedule() {
+        if (typeof window === 'undefined') return;
+        if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+        if (this._interval) { clearInterval(this._interval); this._interval = null; }
+        if (!this.isEnabled()) return;
+        this._timer = setTimeout(() => {
+            this.checkAndNotify();
+            this.schedule();
+        }, this._msUntilNextReminder());
+        this._interval = setInterval(() => { this.checkAndNotify(); }, this.CHECK_INTERVAL_MS);
+    },
+
+    // Avvio: registra il service worker, fa subito un controllo di
+    // recupero (app aperta dopo le 18:00) e programma i successivi.
+    async init() {
+        if (!this.isSupported()) return;
+        try { await this.ensureServiceWorker(); } catch (e) { /* ignora */ }
+        try { await this.checkAndNotify(); } catch (e) { /* ignora */ }
+        this.schedule();
+    },
+
+    // Stato leggibile per la schermata impostazioni.
+    getStatus() {
+        return {
+            supported: this.isSupported(),
+            permission: this.permission(),
+            enabled: this.isEnabled(),
+            vapidConfigured: !!this.VAPID_PUBLIC_KEY,
+            isIOS: this.isIOS()
+        };
+    }
+};
+
+if (typeof window !== 'undefined') window.PushReminder = PushReminder;

@@ -98,6 +98,20 @@ export const API = {
     },
     updateResetRequest(req) { return this._post('updateResetRequest', req); },
 
+    // --- Sottoscrizioni push (promemoria report ore 18:00) ---
+    // Il backend vecchio non ha queste azioni e risponde 'Unknown
+    // action': _post lo segnala come { success:false } e chi chiama
+    // puo' ignorarlo (la sottoscrizione resta in locale).
+    savePushSubscription(sub) { return this._post('savePushSubscription', sub); },
+    async getPushSubscriptions(userId) {
+        let url = this.ENDPOINT + '?action=getPushSubscriptions';
+        if (userId) url += '&userId=' + encodeURIComponent(userId);
+        const response = await this._fetchWithTimeout(url);
+        if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
+        const d = await response.json();
+        return d.subscriptions || [];
+    },
+
     // Recupera tutti gli utenti dal cloud (usato da admin)
     async fetchUsers() {
         try {

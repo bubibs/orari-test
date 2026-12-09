@@ -11,6 +11,7 @@ const files = [
     'ai.js',
     'quotes.js',
     'comuni.js',
+    'push.js',
     'app.js'
 ];
 

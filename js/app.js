@@ -261,6 +261,16 @@ const Views = {
                         <small style="font-size:0.75rem; color:var(--text-muted);">Detrazione per coniuge fiscalmente a carico (TUIR art. 12: coniuge non separato con reddito annuo fino a 2.840,51 €). Viene applicata nel calcolo del netto.</small>
                     </div>
 
+                    <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
+                        <label>Notifiche</label>
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                            <input type="checkbox" name="reminderReport18" style="width:auto; accent-color:var(--primary);"> Promemoria report ore 18:00
+                        </label>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">Alle 18:00 dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
+                        <div id="push-status" style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;"></div>
+                        <button type="button" class="btn btn-sm" onclick="app.enablePushNotifications()" style="margin-top:6px; width:auto;">Attiva notifiche</button>
+                    </div>
+
                     <div class="form-group">
                         <label>Comune di residenza (addizionale comunale IRPEF)</label>
                         <div style="display:flex; gap:8px;">
@@ -406,7 +416,26 @@ class App {
         }
 
         this.navigate('home');
+
+        // Deep link dalla notifica del promemoria (es. ?open=report&date=2026-12-09):
+        // apre direttamente la compilazione del report di quel giorno.
+        try {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('open') === 'report') {
+                const d = params.get('date');
+                this.navigate('report', d ? { date: d } : null);
+            }
+        } catch (e) { /* ignora: resta la home */ }
+
         this.updateCloudStatus();
+
+        // Promemoria report ore 18:00 (registra il service worker e
+        // programma il controllo; non fa nulla se il promemoria e' spento).
+        try {
+            if (window.PushReminder && typeof window.PushReminder.init === 'function') {
+                window.PushReminder.init();
+            }
+        } catch (e) { console.warn('PushReminder init fallito:', e); }
 
         // Auto-sync on start
         console.log("[init] Auto-syncing data...");
@@ -2172,6 +2201,67 @@ ${emailBody}`
 
     toggleSettings() {
         document.getElementById('settings-modal').classList.toggle('hidden');
+        this.refreshPushStatus();
+    }
+
+    // Stato del promemoria nella schermata impostazioni.
+    refreshPushStatus() {
+        const box = document.getElementById('push-status');
+        if (!box) return;
+        if (!window.PushReminder) { box.textContent = ''; return; }
+        const st = window.PushReminder.getStatus();
+        if (!st.supported) {
+            box.textContent = 'Notifiche non supportate da questo browser.';
+            return;
+        }
+        if (st.permission === 'denied') {
+            box.textContent = 'Notifiche bloccate: riattivale dalle impostazioni del browser/telefono.';
+            return;
+        }
+        if (st.permission !== 'granted') {
+            box.textContent = 'Notifiche non ancora attivate: premi "Attiva notifiche" e consenti.';
+            return;
+        }
+        box.textContent = st.enabled
+            ? (st.vapidConfigured
+                ? 'Promemoria attivo: alle 18:00 ti avvisa se il report manca (anche ad app chiusa).'
+                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta. Per riceverlo anche ad app chiusa serve ancora il pezzo server (vedi NOTIFICHE_PUSH.md).')
+            : 'Notifiche consentite ma promemoria spento: spunta la casella e premi "Salva Mese".';
+        if (st.isIOS) box.textContent += ' Su iPhone funziona solo con Orari TS aggiunto alla schermata Home.';
+    }
+
+    // Pulsante "Attiva notifiche": chiede il permesso (serve un gesto
+    // dell'utente), registra il service worker e salva subito la spunta
+    // del promemoria per il mese corrente, senza aspettare "Salva Mese".
+    async enablePushNotifications() {
+        if (!window.PushReminder) {
+            this.showToast('Notifiche non disponibili in questa versione.', 'error');
+            return;
+        }
+        const st = window.PushReminder.getStatus();
+        if (!st.supported) {
+            this.showToast('Notifiche non supportate da questo browser.', 'error');
+            return;
+        }
+        const ok = await window.PushReminder.setEnabled(true);
+        if (!ok) {
+            this.showToast('Permesso notifiche non concesso: il promemoria resta spento.', 'error');
+            this.refreshPushStatus();
+            return;
+        }
+        // Salva subito la spunta (mese corrente), come farebbe "Salva Mese".
+        try {
+            const month = document.getElementById('salary-month')?.value
+                || new Date().toISOString().slice(0, 7);
+            const cur = Store.getSettings(month);
+            Store.saveSettings({ ...cur, reminderReport18: true }, month);
+            if (!Store.supportsPerUserSettings()) Store.markSettingsPending();
+            const form = document.querySelector('#settings-modal form');
+            if (form && form.elements['reminderReport18']) form.elements['reminderReport18'].checked = true;
+            window.PushReminder.schedule();
+        } catch (e) { console.warn('Salvataggio promemoria fallito:', e); }
+        this.showToast('Notifiche attivate: promemoria report ore 18:00 acceso.');
+        this.refreshPushStatus();
     }
 
     saveSettings(e) {
@@ -2193,6 +2283,7 @@ ${emailBody}`
         if (fd.has('comune')) settings.comune = String(fd.get('comune') || '').trim().toUpperCase();
         if (fd.has('addComunaleScaglioni')) settings.addComunaleScaglioni = String(fd.get('addComunaleScaglioni') || '');
         settings.hasDependentSpouse = !!(form.elements['hasDependentSpouse'] && form.elements['hasDependentSpouse'].checked);
+        settings.reminderReport18 = !!(form.elements['reminderReport18'] && form.elements['reminderReport18'].checked);
 
         const currentMonth = document.getElementById('salary-month').value || new Date().toISOString().slice(0, 7);
         Store.saveSettings(settings, currentMonth); // Save to specific month!
@@ -2669,6 +2760,7 @@ ${emailBody}`
                 });
                 const resBox = document.getElementById('comune-results');
                 if (resBox) resBox.innerHTML = '';
+                this.refreshPushStatus();
             }
         } catch (e) {
             console.error("Render Salary Error:", e);

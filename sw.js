@@ -1,0 +1,77 @@
+// Service worker Orari TS — notifiche push (promemoria report ore 18:00).
+// Ambito: /orari-test/ su GitHub Pages (sw.js alla radice del sito).
+// - 'push': il server (relay Cloudflare) invia { title, body, date, url };
+//   qui viene mostrata la notifica, anche ad app chiusa.
+// - 'notificationclick': apre (o riporta in primo piano) l'app sulla
+//   compilazione del report del giorno indicato.
+// - 'message' { type: 'orari-show-notification', ... }: la pagina aperta
+//   puo' chiedere al service worker di mostrare il promemoria locale.
+const NOTIFICATION_TAG = 'orari-report-reminder';
+const DEFAULT_ICON = 'img/TS.png';
+
+function notificationPayload(data) {
+    const d = (data && typeof data === 'object') ? data : {};
+    const date = d.date || new Date().toISOString().slice(0, 10);
+    return {
+        title: d.title || 'Orari TS — Report di oggi',
+        body: d.body || `Non hai ancora compilato il report di oggi (${date}). Tocca qui per compilarlo.`,
+        url: d.url || (`index.html?open=report&date=${date}`),
+        date
+    };
+}
+
+self.addEventListener('push', (event) => {
+    let data = {};
+    try {
+        if (event.data) data = event.data.json();
+    } catch (e) {
+        try { data = { body: event.data.text() }; } catch (e2) { /* ignora */ }
+    }
+    const p = notificationPayload(data);
+    event.waitUntil(
+        self.registration.showNotification(p.title, {
+            body: p.body,
+            icon: DEFAULT_ICON,
+            badge: DEFAULT_ICON,
+            tag: NOTIFICATION_TAG,
+            renotify: false,
+            data: { date: p.date, url: p.url }
+        })
+    );
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const target = (event.notification.data && event.notification.data.url) || 'index.html';
+    const targetUrl = new URL(target, self.registration.scope).href;
+    event.waitUntil(
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+            for (const client of clientList) {
+                try {
+                    const clientUrl = new URL(client.url);
+                    const wanted = new URL(targetUrl);
+                    if (clientUrl.origin === wanted.origin && clientUrl.pathname === wanted.pathname) {
+                        return client.navigate(targetUrl).then((c) => (c || client).focus());
+                    }
+                } catch (e) { /* confronta alla prossima */ }
+            }
+            return clients.openWindow(targetUrl);
+        })
+    );
+});
+
+self.addEventListener('message', (event) => {
+    const data = event.data || {};
+    if (data.type !== 'orari-show-notification') return;
+    const p = notificationPayload(data);
+    event.waitUntil(
+        self.registration.showNotification(p.title, {
+            body: p.body,
+            icon: DEFAULT_ICON,
+            badge: DEFAULT_ICON,
+            tag: NOTIFICATION_TAG,
+            renotify: false,
+            data: { date: p.date, url: p.url }
+        })
+    );
+});

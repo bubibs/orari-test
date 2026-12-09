@@ -7,7 +7,8 @@ export const Store = {
         DAILY_QUOTE: 'tecnosistem_quote',
         QUEUE: 'tecnosistem_sync_queue',
         SETTINGS_PENDING: 'tecnosistem_settings_pending',
-        LAST_SYNC: 'tecnosistem_last_sync'
+        LAST_SYNC: 'tecnosistem_last_sync',
+        PUSH_SUBSCRIPTION: 'tecnosistem_push_subscription'
     },
 
     // Calcola la chiave di storage specifica per l'utente loggato.
@@ -132,7 +133,11 @@ export const Store = {
             addComunaleEsenzione: 0,
             addComunaleScaglioni: '',
             addComunaleAnno: 0,
-            hasDependentSpouse: true
+            hasDependentSpouse: true,
+            // Promemoria report ore 18:00: attivo di default per Fabio
+            // (l'ha chiesto lui); i nuovi utenti partono con il
+            // promemoria spento e lo attivano dalle impostazioni.
+            reminderReport18: true
         } : {
             baseSalary: 0,
             hourlyRate: 0,
@@ -145,7 +150,8 @@ export const Store = {
             addComunaleEsenzione: 0,
             addComunaleScaglioni: '',
             addComunaleAnno: 0,
-            hasDependentSpouse: false
+            hasDependentSpouse: false,
+            reminderReport18: false
         };
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
