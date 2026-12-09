@@ -1145,20 +1145,42 @@ const Store = {
         // diarie di trasferta già uguali a quelle di Fabio (rientro 30 €,
         // notte 60 €, estero 105 €), presenti in tutti i mesi tramite
         // questi default. L'utente principale mantiene i suoi parametri.
+        // Comune di residenza e coniuge a carico: l'utente principale
+        // (Fabio, residente ad Azzano Mella, con coniuge a carico) li ha
+        // già impostati; i nuovi utenti partono senza (comune vuoto,
+        // aliquota comunale 0, coniuge non a carico) e li compilano nelle
+        // impostazioni. L'aliquota comunale resta 0 finché l'utente non
+        // la conferma dalla ricerca MEF: non si applica mai un'aliquota
+        // non confermata.
+        // addComunaleScaglioni: aliquote progressive del Comune, codificate
+        // come "limite:aliquota;limite:aliquota" (limite vuoto = oltre);
+        // stringa vuota = aliquota unica in addComunaleAliquota.
         const defaults = isPrimary ? {
             baseSalary: 3480.76,
             hourlyRate: 17.23,
             allowanceReturn: 30.00,
             allowanceOvernight: 60.00,
             allowanceForeign: 105.00,
-            taxRate: 27
+            taxRate: 27,
+            comune: 'AZZANO MELLA',
+            addComunaleAliquota: 0,
+            addComunaleEsenzione: 0,
+            addComunaleScaglioni: '',
+            addComunaleAnno: 0,
+            hasDependentSpouse: true
         } : {
             baseSalary: 0,
             hourlyRate: 0,
             allowanceReturn: 30.00,
             allowanceOvernight: 60.00,
             allowanceForeign: 105.00,
-            taxRate: 0
+            taxRate: 0,
+            comune: '',
+            addComunaleAliquota: 0,
+            addComunaleEsenzione: 0,
+            addComunaleScaglioni: '',
+            addComunaleAnno: 0,
+            hasDependentSpouse: false
         };
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
@@ -1169,10 +1191,20 @@ const Store = {
             }
 
             const merged = { ...defaults, ...settings };
-            // Ensure all values are numbers
+            // Normalizza ogni chiave in base al tipo del default: i numeri
+            // restano numeri (NaN -> default), le stringhe restano stringhe
+            // e i booleani restano booleani. La vecchia versione forzava
+            // tutto a numero e avrebbe azzerato spunta e testi.
             Object.keys(merged).forEach(k => {
-                if (typeof merged[k] !== 'number' || isNaN(merged[k])) {
-                    merged[k] = defaults[k] || 0;
+                const def = defaults[k];
+                const val = merged[k];
+                if (typeof def === 'number') {
+                    const n = (typeof val === 'number') ? val : parseFloat(val);
+                    merged[k] = (typeof n === 'number' && !isNaN(n)) ? n : (def || 0);
+                } else if (typeof def === 'boolean') {
+                    merged[k] = (val === true || val === 'true' || val === 1);
+                } else if (typeof def === 'string') {
+                    merged[k] = (val === undefined || val === null) ? def : String(val);
                 }
             });
             return merged;
@@ -1447,6 +1479,9 @@ const Store = {
                     const normKey = this.normalizeMonthKey(rawKey, val);
                     const parsedVal = {};
                     Object.keys(val).forEach(k => {
+                        // addComunaleScaglioni è una stringa codificata
+                        // ("15000:0.76;..."): parseFloat la rovinerebbe.
+                        if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
                     });
@@ -1475,6 +1510,9 @@ const Store = {
                         const normKey = this.normalizeMonthKey(rawKey, val);
                         const parsedVal = {};
                         Object.keys(val).forEach(k => {
+                            // addComunaleScaglioni è una stringa codificata
+                            // ("15000:0.76;..."): parseFloat la rovinerebbe.
+                            if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;
                         });
@@ -2941,6 +2979,112 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
 })();
 
 
+    // === MODULE: COMUNI ===
+// --- Addizionale comunale IRPEF: ricerca del Comune (dati MEF) ---
+// Dati: data/addizionali-comunali-2026.json, generato dall'elenco ufficiale
+// del Dipartimento delle Finanze ("Elenchi generali addizionale comunale
+// IRPEF", aggiornati quotidianamente su finanze.gov.it). Il file viene
+// caricato solo quando serve (prima ricerca del Comune), non all'avvio.
+// Per ogni comune: aliquota 2026 (numero = aliquota unica in %,
+// lista [[limite, aliquota], ...] = aliquote progressive sugli scaglioni
+// IRPEF, null = delibera 2026 non ancora pubblicata) + soglia di esenzione.
+// Se il 2026 manca, viene proposta l'ultima aliquota nota (2025), sempre
+// etichettata con l'anno: l'app non applica mai un'aliquota senza dirlo.
+// Se il Comune non si trova o i dati non sono interpretabili, la ricerca
+// non restituisce nulla e l'aliquota va inserita a mano.
+const ComuniService = {
+    _data: null,
+    _loading: null,
+    _index: null,
+
+    _normalize(s) {
+        return (s || '').toString().toUpperCase()
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    },
+
+    load() {
+        if (this._data) return Promise.resolve(this._data);
+        if (this._loading) return this._loading;
+        this._loading = fetch('data/addizionali-comunali-2026.json')
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(json => {
+                this._data = json;
+                this._index = json.comuni.map(c => ({
+                    codice: c[0],
+                    nome: c[1],
+                    pr: c[2],
+                    rates: c[3],
+                    esente: c[4] || 0,
+                    ratesPrev: c[5],
+                    esentePrev: c[6] || 0,
+                    norm: this._normalize(c[1])
+                }));
+                return json;
+            })
+            .catch(e => {
+                this._loading = null;
+                throw e;
+            });
+        return this._loading;
+    },
+
+    // Cerca per nome (anche parziale). Restituisce al massimo 8 risultati,
+    // prima quelli che iniziano con il testo, poi quelli che lo contengono.
+    // Ogni risultato indica l'anno dei dati (2026, oppure 2025 se il 2026
+    // non e' pubblicato) e se l'aliquota e' unica o a scaglioni.
+    async search(query) {
+        const q = this._normalize(query);
+        if (!q || q.length < 2) return [];
+        await this.load();
+        const starts = [];
+        const contains = [];
+        for (const c of this._index) {
+            if (c.norm.indexOf(q) === 0) starts.push(c);
+            else if (c.norm.indexOf(q) !== -1) contains.push(c);
+            if (starts.length + contains.length >= 40) break;
+        }
+        const ordered = starts.concat(contains).slice(0, 8);
+        return ordered.map(c => this._toResult(c));
+    },
+
+    async byCode(codice) {
+        await this.load();
+        const c = this._index.find(x => x.codice === codice);
+        return c ? this._toResult(c) : null;
+    },
+
+    _toResult(c) {
+        let rates = c.rates;
+        let anno = this._data.anno;
+        let esente = c.esente;
+        let fallback = false;
+        if (rates === null || rates === undefined) {
+            rates = c.ratesPrev;
+            esente = c.esentePrev;
+            anno = this._data.annoFallback;
+            fallback = true;
+        }
+        return {
+            codice: c.codice,
+            nome: c.nome,
+            pr: c.pr,
+            rates: rates,
+            esente: esente,
+            anno: anno,
+            fallback: fallback,
+            multipla: Array.isArray(rates),
+            disponibile: rates !== null && rates !== undefined
+        };
+    }
+};
+
+if (typeof window !== 'undefined') window.ComuniService = ComuniService;
+
+
     // === MODULE: APP ===
 
 
@@ -3195,6 +3339,27 @@ const Views = {
                     <div class="form-group"><label>Indennità Rientro (€)</label><input type="number" name="allowanceReturn" step="0.01"></div>
                     <div class="form-group"><label>Indennità Notte (€)</label><input type="number" name="allowanceOvernight" step="0.01"></div>
                     <div class="form-group"><label>Indennità Estero (€)</label><input type="number" name="allowanceForeign" step="0.01"></div>
+
+                    <div class="form-group">
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                            <input type="checkbox" name="hasDependentSpouse" style="width:auto; accent-color:var(--primary);"> Coniuge a carico
+                        </label>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">Detrazione per coniuge fiscalmente a carico (TUIR art. 12: coniuge non separato con reddito annuo fino a 2.840,51 €). Viene applicata nel calcolo del netto.</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Comune di residenza (addizionale comunale IRPEF)</label>
+                        <div style="display:flex; gap:8px;">
+                            <input type="text" name="comune" id="salary-comune" placeholder="es. Azzano Mella" autocomplete="off" style="flex:1;">
+                            <button type="button" class="btn" onclick="app.lookupComune()" style="width:auto; white-space:nowrap;">Cerca aliquota</button>
+                        </div>
+                        <div id="comune-results" style="margin-top:6px;"></div>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">Aliquote ufficiali del Dipartimento delle Finanze (elenchi addizionale comunale IRPEF, aggiornati quotidianamente). Se il Comune non ha ancora pubblicato l'aliquota dell'anno in corso, viene proposta l'ultima nota, con l'anno indicato. Se il Comune non si trova, inserisci l'aliquota a mano.</small>
+                    </div>
+                    <div class="form-group"><label>Aliquota addizionale comunale (%)</label><input type="number" name="addComunaleAliquota" id="salary-addcom-aliquota" step="0.01" min="0" max="1.2"></div>
+                    <div class="form-group"><label>Soglia esenzione comunale (€, 0 = nessuna)</label><input type="number" name="addComunaleEsenzione" id="salary-addcom-esente" step="0.01" min="0"></div>
+                    <input type="hidden" name="addComunaleScaglioni" id="salary-addcom-scaglioni">
+                    <input type="hidden" name="addComunaleAnno" id="salary-addcom-anno">
                     
                     <div style="display:flex; gap:10px; margin-top:20px;">
                         <button type="button" class="btn" onclick="app.toggleSettings()">Chiudi</button>
@@ -5097,12 +5262,23 @@ ${emailBody}`
 
     saveSettings(e) {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        const settings = Object.fromEntries(fd.entries());
-        Object.keys(settings).forEach(k => {
-            let val = parseFloat(settings[k]);
-            settings[k] = isNaN(val) ? 0 : val;
+        const form = e.target;
+        const fd = new FormData(form);
+        // Lettura per tipo: la vecchia versione faceva parseFloat su tutto
+        // e avrebbe azzerato la spunta del coniuge e i testi. Numeri con
+        // parseFloat, comune/scaglioni come stringhe, spunta come booleano
+        // (assente da FormData quando non selezionata = false).
+        const numFields = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'taxRate'];
+        const settings = {};
+        numFields.forEach(k => {
+            if (fd.has(k)) {
+                const val = parseFloat(fd.get(k));
+                settings[k] = isNaN(val) ? 0 : val;
+            }
         });
+        if (fd.has('comune')) settings.comune = String(fd.get('comune') || '').trim().toUpperCase();
+        if (fd.has('addComunaleScaglioni')) settings.addComunaleScaglioni = String(fd.get('addComunaleScaglioni') || '');
+        settings.hasDependentSpouse = !!(form.elements['hasDependentSpouse'] && form.elements['hasDependentSpouse'].checked);
 
         const currentMonth = document.getElementById('salary-month').value || new Date().toISOString().slice(0, 7);
         Store.saveSettings(settings, currentMonth); // Save to specific month!
@@ -5126,21 +5302,88 @@ ${emailBody}`
         this.renderSalary(currentMonth);
     }
 
+    // Ricerca del Comune per l'addizionale comunale IRPEF (dati MEF).
+    // Mostra i risultati con aliquota, eventuale esenzione e anno dei dati;
+    // la scelta compila aliquota/esenzione (e scaglioni, se progressiva)
+    // nei campi del modulo, che restano comunque modificabili a mano.
+    async lookupComune() {
+        const input = document.getElementById('salary-comune');
+        const box = document.getElementById('comune-results');
+        if (!input || !box) return;
+        const q = input.value.trim();
+        if (q.length < 2) {
+            box.innerHTML = '<div style="font-size:0.8rem; color:#fbbf24;">Scrivi almeno 2 lettere del Comune.</div>';
+            return;
+        }
+        box.innerHTML = '<div style="font-size:0.8rem; color:#aaa;">Ricerca nei dati MEF…</div>';
+        try {
+            const results = await window.ComuniService.search(q);
+            if (!results || results.length === 0) {
+                box.innerHTML = '<div style="font-size:0.8rem; color:#fbbf24;">Comune non trovato nei dati MEF. Inserisci l\'aliquota a mano (la trovi sull\'interrogatore ufficiale del Dipartimento delle Finanze).</div>';
+                return;
+            }
+            box.innerHTML = results.map(r => {
+                const desc = !r.disponibile
+                    ? 'aliquota non pubblicata: inseriscila a mano'
+                    : r.multipla
+                        ? `aliquote a scaglioni (${r.anno})${r.esente ? `, esente fino a € ${r.esente}` : ''}`
+                        : `aliquota ${String(r.rates).replace('.', ',')}% (${r.anno})${r.esente ? `, esente fino a € ${r.esente}` : ''}${r.fallback ? ' — ultima nota, da confermare' : ''}`;
+                return `<button type="button" class="btn" style="display:block; width:100%; text-align:left; margin-top:4px; padding:8px; font-size:0.85rem;" onclick="app.selectComune('${r.codice}')">${r.nome} (${r.pr}) — ${desc}</button>`;
+            }).join('');
+        } catch (e) {
+            box.innerHTML = '<div style="font-size:0.8rem; color:#f87171;">Dati MEF non caricabili ora (serve la connessione). Inserisci l\'aliquota a mano.</div>';
+        }
+    }
+
+    async selectComune(codice) {
+        const box = document.getElementById('comune-results');
+        try {
+            const r = await window.ComuniService.byCode(codice);
+            if (!r) return;
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+            setVal('salary-comune', r.nome);
+            if (!r.disponibile) {
+                setVal('salary-addcom-aliquota', '');
+                setVal('salary-addcom-esente', '');
+                setVal('salary-addcom-scaglioni', '');
+                setVal('salary-addcom-anno', '');
+                if (box) box.innerHTML = `<div style="font-size:0.8rem; color:#fbbf24;">${r.nome}: aliquota ${r.anno} non pubblicata dal Comune. Inserisci l'aliquota a mano.</div>`;
+                return;
+            }
+            setVal('salary-addcom-esente', r.esente || 0);
+            setVal('salary-addcom-anno', r.anno);
+            if (r.multipla) {
+                setVal('salary-addcom-aliquota', '');
+                setVal('salary-addcom-scaglioni', r.rates.map(([lim, aliq]) => `${lim === null ? '' : lim}:${aliq}`).join(';'));
+            } else {
+                setVal('salary-addcom-aliquota', r.rates);
+                setVal('salary-addcom-scaglioni', '');
+            }
+            if (box) {
+                const desc = r.multipla ? 'aliquote a scaglioni' : `aliquota ${String(r.rates).replace('.', ',')}%`;
+                box.innerHTML = `<div style="font-size:0.8rem; color:#4ade80;">${r.nome} (${r.pr}): ${desc} ${r.fallback ? `(ultima nota, ${r.anno} — da confermare)` : `(${r.anno})`}${r.esente ? `, esente fino a € ${r.esente}` : ''}. Ricordati di premere "Salva Mese".</div>`;
+            }
+        } catch (e) {
+            if (box) box.innerHTML = '<div style="font-size:0.8rem; color:#f87171;">Errore nel caricamento dei dati. Inserisci l\'aliquota a mano.</div>';
+        }
+    }
+
     // Helper to calculate stats for a given month
     // --- Motore fiscale per il netto stimato (CCNL Metalmeccanici) ---
     // Il CCNL non cambia le regole fiscali, che sono nazionali. Fonti
     // verificate a dicembre 2026: TUIR art. 11 (scaglioni IRPEF) e art. 13
-    // (detrazione lavoro dipendente), L. 207/2024 (cuneo fiscale),
-    // D.L. 3/2020 (trattamento integrativo), INPS circ. 6/2026
-    // (contributi dipendente 9,19%), tabelle MEF per l'addizionale
-    // regionale Lombardia. Resta una STIMA, non il cedolino ufficiale:
-    // non sono modellati tredicesima, conguaglio di dicembre, detrazioni
-    // per carichi di famiglia (art. 12), oneri detraibili/deducibili,
-    // fondo pensione, fringe benefit e TFR. L'addizionale comunale non
-    // è inclusa perché l'aliquota del Comune non è nota.
+    // (detrazione lavoro dipendente), art. 12 (detrazione coniuge a
+    // carico), L. 207/2024 (cuneo fiscale), D.L. 3/2020 (trattamento
+    // integrativo), INPS circ. 6/2026 (contributi dipendente 9,19%),
+    // tabelle MEF per l'addizionale regionale Lombardia e per l'addizionale
+    // comunale (elenchi ufficiali per Comune). Resta una STIMA, non il
+    // cedolino ufficiale: non sono modellati tredicesima, conguaglio di
+    // dicembre, altri familiari a carico, oneri detraibili/deducibili,
+    // fondo pensione, fringe benefit e TFR. L'addizionale comunale è
+    // inclusa solo se il Comune e l'aliquota sono impostati.
     // Aliquota INPS dipendente: 9,19% (per il metalmeccanico industria
     // in aziende con CIG sarebbe 9,49%: 9,19% + 0,30% CIG).
-    _inpsRate() { return 0.0919; },
+    _inpsRate() { return 0.0919; }
 
     // IRPEF lorda annua su imponibile R. Scaglione intermedio: 35% nel
     // 2025, 33% dal 2026 (L. 199/2025).
@@ -5149,7 +5392,7 @@ ${emailBody}`
         if (R <= 28000) return R * 0.23;
         if (R <= 50000) return 6440 + (R - 28000) * midRate;
         return 6440 + 22000 * midRate + (R - 50000) * 0.43;
-    },
+    }
 
     // Detrazione per lavoro dipendente, TUIR art. 13 (identica 2025-2026).
     // Attenzione: la formula di legge ha una discontinuità voluta — a
@@ -5163,14 +5406,14 @@ ${emailBody}`
         else d = 0;
         if (R > 25000 && R <= 35000) d += 65;
         return d;
-    },
+    }
 
     // Cuneo fiscale L. 207/2024: ulteriore detrazione IRPEF annua.
     _cuneoDetrazione(R) {
         if (R > 20000 && R <= 32000) return 1000;
         if (R > 32000 && R <= 40000) return 1000 * (40000 - R) / 8000;
         return 0;
-    },
+    }
 
     // Cuneo fiscale L. 207/2024: somma esente annua (voce netta non
     // tassata) per redditi fino a 20.000 €.
@@ -5179,7 +5422,59 @@ ${emailBody}`
         if (R <= 15000) return Math.min(0.053 * R, 795);
         if (R <= 20000) return Math.min(0.048 * R, 960);
         return 0;
-    },
+    }
+
+    // Detrazione per coniuge a carico, TUIR art. 12 comma 1 lett. a)-b)
+    // (testo in vigore dal 20/12/2025, D.Lgs. 192/2025; fonte ufficiale
+    // def.finanze.it). Spetta per il coniuge non legalmente ed
+    // effettivamente separato con reddito complessivo fino a 2.840,51 €.
+    // R = reddito complessivo annuo (qui il reddito annuo previsto).
+    // Fino a 15.000 €: 800 - 110 x (R / 15.000); tra 15.000 e 40.000 €:
+    // 690 € fissi, con le maggiorazioni di legge tra 29.000 e 35.200 €;
+    // tra 40.000 e 80.000 €: 690 x (80.000 - R) / 40.000; oltre 80.000 €: 0.
+    _detrazioneConiuge(R) {
+        let d;
+        if (R <= 15000) d = 800 - 110 * (R / 15000);
+        else if (R <= 40000) {
+            d = 690;
+            if (R > 29000 && R <= 29200) d += 10;
+            else if (R > 29200 && R <= 34700) d += 20;
+            else if (R > 34700 && R <= 35000) d += 30;
+            else if (R > 35000 && R <= 35100) d += 20;
+            else if (R > 35100 && R <= 35200) d += 10;
+        }
+        else if (R <= 80000) d = 690 * (80000 - R) / 40000;
+        else d = 0;
+        return Math.max(0, d);
+    }
+
+    // Addizionale comunale IRPEF annua su imponibile R.
+    // `comunale` = { rates, esente }: rates numero = aliquota unica in %,
+    // oppure lista [[limite, aliquota], ...] per i Comuni con aliquote
+    // progressive sugli scaglioni IRPEF (limite null = oltre l'ultimo);
+    // esente = soglia di reddito sotto la quale non si paga nulla.
+    // Senza aliquota impostata (rates 0/null) il risultato e' 0.
+    _addizionaleComunale(R, comunale) {
+        if (!comunale || R <= 0) return 0;
+        const esente = comunale.esente || 0;
+        if (esente > 0 && R <= esente) return 0;
+        const rates = comunale.rates;
+        if (!rates) return 0;
+        if (typeof rates === 'number') return R * rates / 100;
+        if (Array.isArray(rates) && rates.length > 0) {
+            let tax = 0;
+            let prev = 0;
+            for (const [limite, aliq] of rates) {
+                const upper = (limite === null || limite === undefined) ? Infinity : limite;
+                const portion = Math.max(0, Math.min(R, upper) - prev);
+                tax += portion * aliq / 100;
+                prev = upper;
+                if (R <= upper) break;
+            }
+            return tax;
+        }
+        return 0;
+    }
 
     // Addizionale regionale Lombardia (aliquote progressive, tabelle MEF).
     _addizionaleRegionaleLombardia(R) {
@@ -5187,7 +5482,7 @@ ${emailBody}`
             + Math.max(0, Math.min(R, 28000) - 15000) * 0.0158
             + Math.max(0, Math.min(R, 50000) - 28000) * 0.0172
             + Math.max(0, R - 50000) * 0.0173;
-    },
+    }
 
     // IRPEF netta cumulata e voci nette fino al mese `upto` (1..12) di
     // `year`, con il metodo del sostituto d'imposta (DPR 600/1973
@@ -5195,8 +5490,12 @@ ${emailBody}`
     // reddito annuo previsto (cumulato x 12 / mesi trascorsi), detrazioni
     // rapportate ai mesi trascorsi, conguaglio implicito dei mesi prima.
     // `monthTaxables` è l'array degli imponibili mensili (gen..dic).
-    _fiscoCumulato(monthTaxables, upto, year) {
-        if (upto <= 0) return { irpefNetta: 0, detrazioni: 0, sommaEsente: 0, trattamento: 0, addizionali: 0 };
+    // `opts` (facoltativo): { hasDependentSpouse, comunale } — la
+    // detrazione per coniuge a carico (TUIR art. 12) e l'addizionale
+    // comunale (aliquota del Comune di residenza) entrano nel cumulato
+    // con lo stesso metodo delle altre voci.
+    _fiscoCumulato(monthTaxables, upto, year, opts) {
+        if (upto <= 0) return { irpefNetta: 0, detrazioni: 0, sommaEsente: 0, trattamento: 0, addizionali: 0, addComunale: 0, detrConiuge: 0 };
         const cumTaxable = monthTaxables.slice(0, upto).reduce((s, x) => s + x, 0);
         const redditoAnnuoPrevisto = cumTaxable * 12 / upto;
         const irpefLordaAnnua = this._irpefLordaAnnua(redditoAnnuoPrevisto, year);
@@ -5206,7 +5505,15 @@ ${emailBody}`
         const detrCum = Math.min(detrAnnua / 12 * upto, irpefLordaCum);
         const cuneoDetrAnnua = this._cuneoDetrazione(redditoAnnuoPrevisto);
         const cuneoDetrCum = Math.min(cuneoDetrAnnua / 12 * upto, Math.max(0, irpefLordaCum - detrCum));
-        const irpefNetta = Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum);
+        // Detrazione per coniuge a carico (TUIR art. 12): annua, rapportata
+        // ai mesi trascorsi e limitata all'imposta residua dopo le altre
+        // detrazioni. Con reddito a zero vale zero (niente 250 € fissi).
+        let detrConiugeCum = 0;
+        if (opts && opts.hasDependentSpouse) {
+            const detrConiugeAnnua = this._detrazioneConiuge(redditoAnnuoPrevisto);
+            detrConiugeCum = Math.min(detrConiugeAnnua / 12 * upto, Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum));
+        }
+        const irpefNetta = Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum - detrConiugeCum);
         const sommaEsente = this._cuneoSommaEsente(redditoAnnuoPrevisto) / 12 * upto;
         // Trattamento integrativo (max 100 €/mese): reddito previsto fino a
         // 15.000 € e solo se l'imposta lorda supera la detrazione - 75 €.
@@ -5217,8 +5524,11 @@ ${emailBody}`
             trattamento = 100 * upto;
         }
         const addizionali = this._addizionaleRegionaleLombardia(redditoAnnuoPrevisto) / 12 * upto;
-        return { irpefNetta, detrazioni: detrCum + cuneoDetrCum, sommaEsente, trattamento, addizionali };
-    },
+        const addComunale = (opts && opts.comunale)
+            ? this._addizionaleComunale(redditoAnnuoPrevisto, opts.comunale) / 12 * upto
+            : 0;
+        return { irpefNetta, detrazioni: detrCum + cuneoDetrCum + detrConiugeCum, sommaEsente, trattamento, addizionali, addComunale, detrConiuge: detrConiugeCum };
+    }
 
     // Lordo e voci di un singolo mese (base + straordinari + indennità).
     // Usato dal calcolo del netto anche per i mesi precedenti (cumulato).
@@ -5274,7 +5584,7 @@ ${emailBody}`
             allowance, allowanceReturnTotal, allowanceOvernightTotal, allowanceForeignTotal,
             lordo
         };
-    },
+    }
 
     calculateSalaryStats(monthStr) {
         if (!/^\d{4}-\d{2}$/.test(monthStr || '')) monthStr = new Date().toISOString().slice(0, 7);
@@ -5293,15 +5603,17 @@ ${emailBody}`
             const lordoM = (m === monthNum) ? parts.lordo : this._salaryMonthParts(key).lordo;
             monthTaxables.push((lordoM - lordoM * this._inpsRate()));
         }
-        const cur = this._fiscoCumulato(monthTaxables, monthNum, year);
-        const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year);
+        const cur = this._fiscoCumulato(monthTaxables, monthNum, year, this._fiscoOpts(parts.settings));
+        const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year, this._fiscoOpts(parts.settings));
         const inps = parts.lordo * this._inpsRate();
         const irpef = Math.max(0, cur.irpefNetta - prev.irpefNetta);
         const detrazioni = Math.max(0, cur.detrazioni - prev.detrazioni);
         const addizionali = Math.max(0, cur.addizionali - prev.addizionali);
+        const addComunale = Math.max(0, cur.addComunale - prev.addComunale);
+        const detrConiuge = Math.max(0, cur.detrConiuge - prev.detrConiuge);
         const sommaEsente = Math.max(0, cur.sommaEsente - prev.sommaEsente);
         const trattamentoIntegrativo = Math.max(0, cur.trattamento - prev.trattamento);
-        const netto = Math.max(0, parts.lordo - inps - irpef - addizionali + sommaEsente + trattamentoIntegrativo);
+        const netto = Math.max(0, parts.lordo - inps - irpef - addizionali - addComunale + sommaEsente + trattamentoIntegrativo);
 
         return {
             month: monthStr,
@@ -5320,10 +5632,39 @@ ${emailBody}`
             inps,
             irpef,
             detrazioni,
+            detrConiuge,
             addizionali,
+            addComunale,
             sommaEsente,
             trattamentoIntegrativo,
             settings: parts.settings
+        };
+    }
+
+    // Opzioni fiscali per il cumulato, lette dalle impostazioni del mese:
+    // spunta coniuge a carico e dati dell'addizionale comunale. Gli
+    // scaglioni del Comune sono codificati in settings come
+    // "limite:aliquota;limite:aliquota" (limite vuoto = oltre l'ultimo).
+    _fiscoOpts(settings) {
+        const s = settings || {};
+        let rates = null;
+        const scaglioni = String(s.addComunaleScaglioni || '').trim();
+        if (scaglioni) {
+            rates = [];
+            scaglioni.split(';').forEach(part => {
+                const [lim, aliq] = part.split(':');
+                const a = parseFloat(aliq);
+                if (isNaN(a)) return;
+                const l = (lim === undefined || lim === '') ? null : parseFloat(lim);
+                rates.push([isNaN(l) ? null : l, a]);
+            });
+            if (rates.length === 0) rates = null;
+        } else if (s.addComunaleAliquota > 0) {
+            rates = s.addComunaleAliquota;
+        }
+        return {
+            hasDependentSpouse: !!s.hasDependentSpouse,
+            comunale: rates ? { rates, esente: s.addComunaleEsenzione || 0 } : null
         };
     }
 
@@ -5387,14 +5728,16 @@ ${emailBody}`
                     <div class="data-row"><span>INPS dipendente (9,19%)</span> <span>− € ${this.formatMoney(stats.inps)}</span></div>
                     <div class="data-row"><span>IRPEF netta del mese (cumulato annuo)</span> <span>− € ${this.formatMoney(stats.irpef)}</span></div>
                     ${stats.detrazioni > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">di cui detrazioni applicate</span> <span>€ ${this.formatMoney(stats.detrazioni)}</span></div>` : ''}
+                    ${stats.detrConiuge > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">- Detrazione coniuge a carico (TUIR art. 12)</span> <span>€ ${this.formatMoney(stats.detrConiuge)}</span></div>` : ''}
                     <div class="data-row"><span>Addizionale regionale Lombardia</span> <span>− € ${this.formatMoney(stats.addizionali)}</span></div>
+                    ${stats.settings.comune ? `<div class="data-row"><span>Addizionale comunale ${stats.settings.comune}${stats.settings.addComunaleAnno ? ` (aliquota ${stats.settings.addComunaleAnno})` : ''}</span> <span>− € ${this.formatMoney(stats.addComunale)}</span></div>` : ''}
                     ${stats.sommaEsente > 0 ? `<div class="data-row"><span>Somma esente cuneo fiscale</span> <span>+ € ${this.formatMoney(stats.sommaEsente)}</span></div>` : ''}
                     ${stats.trattamentoIntegrativo > 0 ? `<div class="data-row"><span>Trattamento integrativo</span> <span>+ € ${this.formatMoney(stats.trattamentoIntegrativo)}</span></div>` : ''}
                     <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid rgba(255,255,255,0.1); margin-top:5px; padding-top:8px;">
                         <span>NETTO STIMATO</span>
                         <strong class="text-gold" style="font-size:1.5rem;">€ ${this.formatMoney(stats.netto)}</strong>
                     </div>
-                    <div style="font-size:0.72rem; color:#aaa; margin-top:6px;">Stima, non è il cedolino: IRPEF e detrazioni sono calcolate sul lordo cumulato da gennaio. Non include tredicesima, conguaglio, detrazioni per familiari a carico, oneri detraibili e addizionale comunale (aliquota del Comune non impostata).</div>
+                    <div style="font-size:0.72rem; color:#aaa; margin-top:6px;">Stima, non è il cedolino: IRPEF e detrazioni sono calcolate sul lordo cumulato da gennaio. Non include tredicesima, conguaglio, altri familiari a carico e oneri detraibili.${stats.settings.comune ? '' : ' Addizionale comunale non inclusa: imposta il Comune nelle impostazioni dello stipendio.'}</div>
                 </div>
             `;
 
@@ -5403,8 +5746,15 @@ ${emailBody}`
             document.querySelector('#settings-modal h3').innerHTML = `Impostazioni <span class="text-gold">${monthStr}</span>`;
             if (form && stats.settings) {
                 Object.keys(stats.settings).forEach(k => {
-                    if (form.elements[k]) form.elements[k].value = stats.settings[k];
+                    if (form.elements[k]) {
+                        // La spunta del coniuge va impostata con checked,
+                        // non con value (che per un checkbox non la spunta).
+                        if (form.elements[k].type === 'checkbox') form.elements[k].checked = !!stats.settings[k];
+                        else form.elements[k].value = stats.settings[k];
+                    }
                 });
+                const resBox = document.getElementById('comune-results');
+                if (resBox) resBox.innerHTML = '';
             }
         } catch (e) {
             console.error("Render Salary Error:", e);

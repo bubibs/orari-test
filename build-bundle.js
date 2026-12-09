@@ -10,6 +10,7 @@ const files = [
     'store.js',
     'ai.js',
     'quotes.js',
+    'comuni.js',
     'app.js'
 ];
 

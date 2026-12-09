@@ -110,20 +110,42 @@ export const Store = {
         // diarie di trasferta già uguali a quelle di Fabio (rientro 30 €,
         // notte 60 €, estero 105 €), presenti in tutti i mesi tramite
         // questi default. L'utente principale mantiene i suoi parametri.
+        // Comune di residenza e coniuge a carico: l'utente principale
+        // (Fabio, residente ad Azzano Mella, con coniuge a carico) li ha
+        // già impostati; i nuovi utenti partono senza (comune vuoto,
+        // aliquota comunale 0, coniuge non a carico) e li compilano nelle
+        // impostazioni. L'aliquota comunale resta 0 finché l'utente non
+        // la conferma dalla ricerca MEF: non si applica mai un'aliquota
+        // non confermata.
+        // addComunaleScaglioni: aliquote progressive del Comune, codificate
+        // come "limite:aliquota;limite:aliquota" (limite vuoto = oltre);
+        // stringa vuota = aliquota unica in addComunaleAliquota.
         const defaults = isPrimary ? {
             baseSalary: 3480.76,
             hourlyRate: 17.23,
             allowanceReturn: 30.00,
             allowanceOvernight: 60.00,
             allowanceForeign: 105.00,
-            taxRate: 27
+            taxRate: 27,
+            comune: 'AZZANO MELLA',
+            addComunaleAliquota: 0,
+            addComunaleEsenzione: 0,
+            addComunaleScaglioni: '',
+            addComunaleAnno: 0,
+            hasDependentSpouse: true
         } : {
             baseSalary: 0,
             hourlyRate: 0,
             allowanceReturn: 30.00,
             allowanceOvernight: 60.00,
             allowanceForeign: 105.00,
-            taxRate: 0
+            taxRate: 0,
+            comune: '',
+            addComunaleAliquota: 0,
+            addComunaleEsenzione: 0,
+            addComunaleScaglioni: '',
+            addComunaleAnno: 0,
+            hasDependentSpouse: false
         };
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
@@ -134,10 +156,20 @@ export const Store = {
             }
 
             const merged = { ...defaults, ...settings };
-            // Ensure all values are numbers
+            // Normalizza ogni chiave in base al tipo del default: i numeri
+            // restano numeri (NaN -> default), le stringhe restano stringhe
+            // e i booleani restano booleani. La vecchia versione forzava
+            // tutto a numero e avrebbe azzerato spunta e testi.
             Object.keys(merged).forEach(k => {
-                if (typeof merged[k] !== 'number' || isNaN(merged[k])) {
-                    merged[k] = defaults[k] || 0;
+                const def = defaults[k];
+                const val = merged[k];
+                if (typeof def === 'number') {
+                    const n = (typeof val === 'number') ? val : parseFloat(val);
+                    merged[k] = (typeof n === 'number' && !isNaN(n)) ? n : (def || 0);
+                } else if (typeof def === 'boolean') {
+                    merged[k] = (val === true || val === 'true' || val === 1);
+                } else if (typeof def === 'string') {
+                    merged[k] = (val === undefined || val === null) ? def : String(val);
                 }
             });
             return merged;
@@ -412,6 +444,9 @@ export const Store = {
                     const normKey = this.normalizeMonthKey(rawKey, val);
                     const parsedVal = {};
                     Object.keys(val).forEach(k => {
+                        // addComunaleScaglioni è una stringa codificata
+                        // ("15000:0.76;..."): parseFloat la rovinerebbe.
+                        if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
                     });
@@ -440,6 +475,9 @@ export const Store = {
                         const normKey = this.normalizeMonthKey(rawKey, val);
                         const parsedVal = {};
                         Object.keys(val).forEach(k => {
+                            // addComunaleScaglioni è una stringa codificata
+                            // ("15000:0.76;..."): parseFloat la rovinerebbe.
+                            if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;
                         });
