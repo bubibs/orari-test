@@ -3975,7 +3975,7 @@ const Views = {
                 <div class="card">
                     <div class="form-group text-center">
                         <label>Data</label>
-                        <input type="date" name="date" required id="field-date" class="input-centered">
+                        <input type="date" name="date" required id="field-date">
                     </div>
 
                     <div class="form-group">
@@ -3999,7 +3999,7 @@ const Views = {
                             <p class="text-muted" style="font-size:0.85rem; margin:0 0 10px;">Scrivi partenza e arrivo con l'ora del posto in cui ti trovi: l'app calcola le ore e le divide da sola sui giorni. Il fuso serve solo per questo viaggio.</p>
                             <div class="form-group">
                                 <label>Partenza</label>
-                                <div style="display:flex; gap:10px; margin-bottom:8px;">
+                                <div class="field-row" style="margin-bottom:8px;">
                                     <input type="date" id="field-dep-date" style="flex:1;">
                                     <select id="field-dep-time">${generateTimeOptions()}</select>
                                 </div>
@@ -4008,7 +4008,7 @@ const Views = {
                             </div>
                             <div class="form-group">
                                 <label>Arrivo</label>
-                                <div style="display:flex; gap:10px; margin-bottom:8px;">
+                                <div class="field-row" style="margin-bottom:8px;">
                                     <input type="date" id="field-arr-date" style="flex:1;">
                                     <select id="field-arr-time">${generateTimeOptions()}</select>
                                 </div>
@@ -4031,7 +4031,7 @@ const Views = {
 
                     <div class="form-group">
                         <label>Orari (Step 30 min)</label>
-                        <div style="display: flex; gap: 10px;">
+                        <div class="field-row">
                             <select name="startTime" id="field-start" required>${generateTimeOptions()}</select>
                             <select name="endTime" id="field-end" required>${generateTimeOptions()}</select>
                         </div>

@@ -127,6 +127,7 @@ main {
     overflow-y: auto;
     overflow-x: hidden;
     padding: 20px;
+    min-width: 0;
 }
 
 /* Initial Fade In */
@@ -163,6 +164,9 @@ main {
     margin-bottom: 20px;
     box-shadow: var(--shadow-sm);
     min-width: 0;
+    /* Rete di sicurezza: niente puo' uscire dalla card, nemmeno se un
+       controllo nativo (data/mese iOS) prova a dipingere oltre il bordo. */
+    overflow: hidden;
 }
 
 .btn {
@@ -244,6 +248,10 @@ main {
 /* Forms */
 .form-group {
     margin-bottom: 16px;
+    /* Senza min-width:0 il contenuto minimo dei campi puo' allargare
+       il contenitore: vale per le celle della griglia in Rubrica
+       (via/piazza + numero) e per le celle 1fr/1fr della modale stipendio. */
+    min-width: 0;
 }
 
 label {
@@ -257,6 +265,14 @@ input,
 select,
 textarea {
     width: 100%;
+    /* Tutti i campi restano dentro il contenitore: min-width:0 serve
+       anche quando il campo e' un flex item (riga data+ora, riga orari,
+       riga comune+pulsante, wrapper password, input AI). Testo sempre
+       a sinistra: il centrato ereditato da :root contribuiva allo
+       sforamento dei controlli nativi data/mese su iOS. */
+    min-width: 0;
+    max-width: 100%;
+    text-align: left;
     padding: 12px;
     background: rgba(0, 0, 0, 0.3);
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -334,21 +350,51 @@ input[type="checkbox"]:focus-visible {
     outline-offset: 2px;
 }
 
-/* Selettori mese/data: su iOS Safari il controllo nativo con il testo
-   centrato ("dicembre 2026") puo' uscire dal bordo destro della card.
-   Testo a sinistra e larghezza vincolata alla card: il campo resta
-   dentro, allineato con gli altri elementi. */
+/* Campi data/mese/ora: su Safari iOS il controllo nativo non rispetta
+   box-sizing: con width:100% + padding il campo usciva dalla card di
+   ~26px (12px di padding + 1px di bordo per lato). La toppa precedente
+   (min-width/max-width) non bastava: il controllo nativo la ignora.
+   Con appearance:none il campo si comporta come un normale campo di
+   testo e resta dentro la card; il selettore nativo si apre comunque
+   al tocco, e l'icona calendario resta come richiamo visivo. */
+input[type="date"],
 input[type="month"],
-input[type="date"] {
+input[type="time"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
     min-width: 0;
     max-width: 100%;
     text-align: left;
+}
+
+input[type="date"],
+input[type="month"] {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 256 256'%3E%3Crect x='40' y='48' width='176' height='176' rx='16' fill='none' stroke='%23FFD700' stroke-width='16'/%3E%3Cpath d='M40 104h176M88 32v32M168 32v32' fill='none' stroke='%23FFD700' stroke-width='16' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 18px 18px;
+    padding-right: 38px;
 }
 
 #export-month {
     display: block;
     width: 100%;
     max-width: 100%;
+    min-width: 0;
+}
+
+/* Righe con due campi affiancati (data+ora del viaggio, orari
+   inizio/fine): ogni figlio prende meta' riga e puo' restringersi.
+   Senza min-width:0 il minimo automatico dei flex item spinge il
+   secondo campo fuori dalla card. */
+.field-row {
+    display: flex;
+    gap: 10px;
+}
+
+.field-row > * {
+    flex: 1;
     min-width: 0;
 }
 
@@ -375,15 +421,6 @@ input[type="date"] {
 /* Utilities */
 .text-center {
     text-align: center;
-}
-
-.input-centered {
-    text-align: center;
-    font-weight: bold;
-    font-size: 1.1rem;
-    max-width: 200px;
-    margin: 0 auto;
-    display: block;
 }
 
 .mt-4 {
@@ -648,6 +685,7 @@ input[type="date"] {
     padding: 22px;
     max-width: 440px;
     width: 100%;
+    min-width: 0;
     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
 }
 
