@@ -1,4 +1,4 @@
-// Frase motivazionale del giorno — Quotable (gratis, senza chiave).
+// Frase motivazionale del giorno — Quotable (gratis, senza chiave) + traduzione in italiano.
 // https://api.quotable.io
 //
 // Tag legati al lavoro, verificati sui documenti ufficiali dell'API
@@ -13,13 +13,24 @@
 // - Niente ripetizioni nell'anno: gli ID gia' mostrati nell'anno corrente
 //   sono tenuti in locale e scartati (max 8 tentativi); se il bacino si
 //   esaurisce, si ricomincia dalla meno recente (fetch per ID).
-// - Se il servizio non risponde: resta la frase del giorno precedente,
-//   se esiste. NESSUNA frase scritta nel codice come ripiego.
+// - Frasi in ITALIANO: la frase inglese di Quotable viene tradotta con
+//   servizi online gratuiti (MyMemory, poi Google gtx) e la traduzione
+//   viene memorizzata insieme alla frase del giorno: una frase gia'
+//   tradotta non viene ritradotta. La frase inglese NON viene mai
+//   mostrata all'utente.
+// - Se la traduzione fallisce: si mostra la citazione italiana fornita
+//   dal backend cloud (Apps Script: frase del giorno zenquotes tradotta
+//   con LanguageApp, sincronizzata in locale da Store); poi, se esiste,
+//   la frase italiana del giorno precedente. NESSUNA frase scritta nel
+//   codice come ripiego.
 // - Se non c'e' proprio nessuna frase disponibile: getDailyQuote()
 //   restituisce null e il chiamante mostra un testo neutro.
 //
-// Lingua: le frasi sono in inglese (lingua del servizio Quotable).
-// La traduzione in italiano richiederebbe un servizio apposito.
+// Limiti onesti dei servizi di traduzione gratuiti: MyMemory ha una quota
+// gratuita giornaliera per IP (puo' rispondere 429) e l'endpoint Google
+// gtx puo' essere bloccato su alcune reti. Per questo esiste la catena
+// di ripiego sopra: la traduzione lato client e' il percorso principale,
+// la citazione italiana del cloud e' il ripiego affidabile.
 (function () {
     'use strict';
 
@@ -29,7 +40,12 @@
     var MAX_LENGTH = 180;
     var KEY_DAILY = 'tecnosistem_quote_daily';
     var KEY_SEEN_PREFIX = 'tecnosistem_quote_seen_';
+    // Citazione italiana del cloud (Apps Script), salvata in locale da
+    // Store.mergeCloudData durante la sincronizzazione (chiave non
+    // namespaced per utente: la frase del giorno e' uguale per tutti).
+    var KEY_SERVER_QUOTE = 'tecnosistem_quote';
     var API_BASE = 'https://api.quotable.io';
+    var TRANSLATE_TIMEOUT_MS = 8000;
 
     function todayStr(d) {
         d = d || new Date();
@@ -89,6 +105,93 @@
         }
     }
 
+    // --- Traduzione en -> it (servizi online gratuiti, senza chiave) ---
+
+    function fetchWithTimeout(url, ms) {
+        if (typeof AbortController === 'undefined') return fetch(url);
+        var ctrl = new AbortController();
+        var timer = setTimeout(function () {
+            try { ctrl.abort(); } catch (e) { /* noop */ }
+        }, ms || TRANSLATE_TIMEOUT_MS);
+        return fetch(url, { signal: ctrl.signal }).then(function (res) {
+            clearTimeout(timer);
+            return res;
+        }, function (err) {
+            clearTimeout(timer);
+            throw err;
+        });
+    }
+
+    // Pulisce e valida una traduzione: null se vuota, se e' un messaggio
+    // di errore del servizio o se e' identica all'originale inglese
+    // (traduzione non avvenuta: l'inglese non deve mai essere mostrato).
+    function cleanTranslation(t, original) {
+        if (!t || typeof t !== 'string') return null;
+        var s = t.trim();
+        if (!s) return null;
+        if (/MYMEMORY WARNING/i.test(s) || /QUERY LENGTH LIMIT/i.test(s)) return null;
+        if (original && s === original.trim()) return null;
+        return s;
+    }
+
+    // MyMemory: https://api.mymemory.translated.net/get?q=...&langpair=en|it
+    // Risposta: { responseData: { translatedText }, responseStatus: 200 }.
+    // A quota esaurita risponde 429 o responseStatus 429 con avviso nel testo.
+    async function translateMyMemory(text) {
+        var url = 'https://api.mymemory.translated.net/get?q=' +
+            encodeURIComponent(text) + '&langpair=en|it';
+        var res = await fetchWithTimeout(url);
+        if (!res.ok) return null;
+        var data = await res.json();
+        if (!data || data.responseStatus !== 200 || !data.responseData) return null;
+        return cleanTranslation(data.responseData.translatedText, text);
+    }
+
+    // Google translate web (client gtx, senza chiave):
+    // risposta [[["traduzione","originale",...]],...].
+    async function translateGoogle(text) {
+        var url = 'https://translate.googleapis.com/translate_a/single' +
+            '?client=gtx&sl=en&tl=it&dt=t&q=' + encodeURIComponent(text);
+        var res = await fetchWithTimeout(url);
+        if (!res.ok) return null;
+        var data = await res.json();
+        if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+        var parts = [];
+        for (var i = 0; i < data[0].length; i++) {
+            var seg = data[0][i];
+            if (seg && typeof seg[0] === 'string') parts.push(seg[0]);
+        }
+        return cleanTranslation(parts.join(''), text);
+    }
+
+    // Catena di traduzione: prima MyMemory, poi Google gtx. null se
+    // entrambi falliscono.
+    async function translateToItalian(text) {
+        if (!text) return null;
+        try {
+            var t = await translateMyMemory(text);
+            if (t) return t;
+        } catch (e) { /* prossimo tentativo */ }
+        try {
+            return await translateGoogle(text);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Citazione italiana fornita dal backend cloud (Apps Script: frase del
+    // giorno zenquotes tradotta con LanguageApp), salvata in locale da
+    // Store durante la sincronizzazione. E' italiana e online, ma generica
+    // (non filtrata per lavoro): usata solo come ripiego quando la
+    // traduzione della frase di lavoro fallisce.
+    function getServerQuote() {
+        var raw = readJSON(KEY_SERVER_QUOTE);
+        if (raw && raw.text && typeof raw.text === 'string' && raw.text.trim()) {
+            return { text: raw.text.trim(), author: raw.author || '' };
+        }
+        return null;
+    }
+
     // Pesca una frase nuova (non vista quest'anno). Se dopo MAX_ATTEMPTS
     // arrivano solo duplicati, il bacino e' esaurito: si ricomincia dalla
     // meno recente (il primo ID dell'elenco dell'anno).
@@ -108,8 +211,8 @@
         var today = todayStr();
         var stored = readJSON(KEY_DAILY);
 
-        // Stessa frase per tutta la giornata.
-        if (stored && stored.date === today && stored.id && stored.content) {
+        // Stessa frase per tutta la giornata (solo se ha il testo italiano).
+        if (stored && stored.date === today && stored.contentIt) {
             return stored;
         }
 
@@ -117,22 +220,44 @@
         try {
             var fresh = await fetchFreshQuote(seen);
             if (fresh) {
-                var quote = {
-                    date: today,
-                    id: fresh._id,
-                    content: fresh.content,
-                    author: fresh.author || ''
-                };
-                writeJSON(KEY_DAILY, quote);
-                markSeen(fresh._id);
-                return quote;
+                // Traduci in italiano: la frase inglese non viene mai mostrata.
+                var it = await translateToItalian(fresh.content);
+                if (it) {
+                    var quote = {
+                        date: today,
+                        id: fresh._id,
+                        content: fresh.content,
+                        contentIt: it,
+                        author: fresh.author || ''
+                    };
+                    writeJSON(KEY_DAILY, quote);
+                    markSeen(fresh._id);
+                    return quote;
+                }
+                // Traduzione fallita: si passa ai ripieghi sotto.
             }
         } catch (e) {
             // Servizio non raggiungibile: si passa al ripiego sotto.
         }
 
-        // Offline: mantieni la frase del giorno precedente, se esiste.
-        if (stored && stored.id && stored.content) {
+        // Ripiego 1: citazione italiana del cloud (se presente). Viene
+        // memorizzata come frase di oggi, cosi' resta stabile in giornata.
+        var server = getServerQuote();
+        if (server) {
+            var serverQuote = {
+                date: today,
+                id: null,
+                content: null,
+                contentIt: server.text,
+                author: server.author,
+                source: 'server'
+            };
+            writeJSON(KEY_DAILY, serverQuote);
+            return serverQuote;
+        }
+
+        // Ripiego 2: frase italiana del giorno precedente, se esiste.
+        if (stored && stored.contentIt) {
             return stored;
         }
 
@@ -148,7 +273,9 @@
             todayStr: todayStr,
             getSeen: getSeen,
             markSeen: markSeen,
-            fetchFreshQuote: fetchFreshQuote
+            fetchFreshQuote: fetchFreshQuote,
+            translateToItalian: translateToItalian,
+            getServerQuote: getServerQuote
         }
     };
 

@@ -1206,11 +1206,12 @@ class App {
     }
 
     // --- Components logic ---
-    // Frase del giorno: QuoteService (Quotable, tag legati al lavoro).
-    // Una frase al giorno, senza ripetizioni nell'anno; se offline resta
-    // la frase del giorno precedente; se non ce n'e' nessuna, testo neutro.
-    // Le frasi sono in inglese (lingua del servizio): la traduzione in
-    // italiano richiederebbe un servizio apposito, non incluso qui.
+    // Frase del giorno: QuoteService (Quotable, tag legati al lavoro),
+    // tradotta in italiano (MyMemory, poi Google gtx; ripiego: citazione
+    // italiana del cloud). Una frase al giorno, senza ripetizioni
+    // nell'anno; se offline resta la frase del giorno precedente; se non
+    // ce n'e' nessuna, testo neutro. La frase inglese non viene mai
+    // mostrata: si usa solo contentIt.
     async loadQuote() {
         const el = document.getElementById('daily-quote');
         const authorEl = document.getElementById('quote-author');
@@ -1221,8 +1222,8 @@ class App {
 
         try {
             const q = window.QuoteService ? await window.QuoteService.getDailyQuote() : null;
-            if (q && q.content) {
-                el.textContent = `"${q.content}"`;
+            if (q && q.contentIt) {
+                el.textContent = `"${q.contentIt}"`;
                 if (authorEl) authorEl.textContent = q.author ? `- ${q.author}` : '';
                 return;
             }
