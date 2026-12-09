@@ -9,6 +9,7 @@ const files = [
     'api.js',
     'store.js',
     'ai.js',
+    'quotes.js',
     'app.js'
 ];
 

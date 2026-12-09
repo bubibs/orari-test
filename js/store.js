@@ -6,7 +6,8 @@ export const Store = {
         REPORTS: 'tecnosistem_reports',
         DAILY_QUOTE: 'tecnosistem_quote',
         QUEUE: 'tecnosistem_sync_queue',
-        SETTINGS_PENDING: 'tecnosistem_settings_pending'
+        SETTINGS_PENDING: 'tecnosistem_settings_pending',
+        LAST_SYNC: 'tecnosistem_last_sync'
     },
 
     // Calcola la chiave di storage specifica per l'utente loggato.
@@ -168,6 +169,38 @@ export const Store = {
     // utente: inviarle sovrascriverebbe la riga di un altro utente.
     supportsPerUserSettings() {
         return !!this._cloudSettingsPerUser;
+    },
+
+    // Ultima sincronizzazione riuscita (timestamp in ms). Conservata in
+    // localStorage: resta visibile anche dopo aver riaperto l'app.
+    recordSyncTime(ts = Date.now()) {
+        try {
+            localStorage.setItem(this.getUserKey(this.KEYS.LAST_SYNC), String(ts));
+        } catch (e) {
+            console.warn('recordSyncTime failed', e);
+        }
+        return ts;
+    },
+
+    getLastSyncTime() {
+        try {
+            const raw = localStorage.getItem(this.getUserKey(this.KEYS.LAST_SYNC));
+            const ts = raw ? parseInt(raw, 10) : 0;
+            return ts > 0 ? ts : 0;
+        } catch (e) {
+            return 0;
+        }
+    },
+
+    // { text, title, never } — text: "Ultimo aggiornamento: ore HH:MM"
+    // (ora locale) oppure "Mai sincronizzato"; title: data e ora complete.
+    formatLastSync(ts) {
+        const t = ts || this.getLastSyncTime();
+        if (!t) return { text: 'Mai sincronizzato', title: 'Nessuna sincronizzazione ancora effettuata', never: true };
+        const d = new Date(t);
+        const time = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        const full = d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return { text: `Ultimo aggiornamento: ore ${time}`, title: `Ultima sincronizzazione: ${full}`, never: false };
     },
 
     // Tutte le impostazioni locali (mese -> valori), per l'upload in sospeso.

@@ -1041,7 +1041,8 @@ const Store = {
         REPORTS: 'tecnosistem_reports',
         DAILY_QUOTE: 'tecnosistem_quote',
         QUEUE: 'tecnosistem_sync_queue',
-        SETTINGS_PENDING: 'tecnosistem_settings_pending'
+        SETTINGS_PENDING: 'tecnosistem_settings_pending',
+        LAST_SYNC: 'tecnosistem_last_sync'
     },
 
     // Calcola la chiave di storage specifica per l'utente loggato.
@@ -1203,6 +1204,38 @@ const Store = {
     // utente: inviarle sovrascriverebbe la riga di un altro utente.
     supportsPerUserSettings() {
         return !!this._cloudSettingsPerUser;
+    },
+
+    // Ultima sincronizzazione riuscita (timestamp in ms). Conservata in
+    // localStorage: resta visibile anche dopo aver riaperto l'app.
+    recordSyncTime(ts = Date.now()) {
+        try {
+            localStorage.setItem(this.getUserKey(this.KEYS.LAST_SYNC), String(ts));
+        } catch (e) {
+            console.warn('recordSyncTime failed', e);
+        }
+        return ts;
+    },
+
+    getLastSyncTime() {
+        try {
+            const raw = localStorage.getItem(this.getUserKey(this.KEYS.LAST_SYNC));
+            const ts = raw ? parseInt(raw, 10) : 0;
+            return ts > 0 ? ts : 0;
+        } catch (e) {
+            return 0;
+        }
+    },
+
+    // { text, title, never } — text: "Ultimo aggiornamento: ore HH:MM"
+    // (ora locale) oppure "Mai sincronizzato"; title: data e ora complete.
+    formatLastSync(ts) {
+        const t = ts || this.getLastSyncTime();
+        if (!t) return { text: 'Mai sincronizzato', title: 'Nessuna sincronizzazione ancora effettuata', never: true };
+        const d = new Date(t);
+        const time = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        const full = d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return { text: `Ultimo aggiornamento: ore ${time}`, title: `Ultima sincronizzazione: ${full}`, never: false };
     },
 
     // Tutte le impostazioni locali (mese -> valori), per l'upload in sospeso.
@@ -2499,6 +2532,170 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
 };
 
 
+    // === MODULE: QUOTES ===
+// Frase motivazionale del giorno — Quotable (gratis, senza chiave).
+// https://api.quotable.io
+//
+// Tag legati al lavoro, verificati sui documenti ufficiali dell'API
+// (parametro "tags", pipe = OR). Tag confermati esistenti dalle fonti
+// ufficiali: motivational, success, wisdom. Non si usano tag non
+// verificati (es. "business", "perseverance"): se un tag non esistesse,
+// l'API risponderebbe senza risultati e scatterebbe il fallback sotto.
+//
+// Regole (richieste da Fabio):
+// - Una frase al giorno: memorizzata in locale con la data, stabile per
+//   tutta la giornata, cambia il giorno dopo.
+// - Niente ripetizioni nell'anno: gli ID gia' mostrati nell'anno corrente
+//   sono tenuti in locale e scartati (max 8 tentativi); se il bacino si
+//   esaurisce, si ricomincia dalla meno recente (fetch per ID).
+// - Se il servizio non risponde: resta la frase del giorno precedente,
+//   se esiste. NESSUNA frase scritta nel codice come ripiego.
+// - Se non c'e' proprio nessuna frase disponibile: getDailyQuote()
+//   restituisce null e il chiamante mostra un testo neutro.
+//
+// Lingua: le frasi sono in inglese (lingua del servizio Quotable).
+// La traduzione in italiano richiederebbe un servizio apposito.
+(function () {
+    'use strict';
+
+    // Solo tag confermati esistenti e coerenti col mondo del lavoro.
+    var TAGS = 'motivational|success|wisdom';
+    var MAX_ATTEMPTS = 8;
+    var MAX_LENGTH = 180;
+    var KEY_DAILY = 'tecnosistem_quote_daily';
+    var KEY_SEEN_PREFIX = 'tecnosistem_quote_seen_';
+    var API_BASE = 'https://api.quotable.io';
+
+    function todayStr(d) {
+        d = d || new Date();
+        return d.getFullYear() + '-' +
+            String(d.getMonth() + 1).padStart(2, '0') + '-' +
+            String(d.getDate()).padStart(2, '0');
+    }
+
+    function readJSON(key) {
+        try {
+            var raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeJSON(key, val) {
+        try {
+            localStorage.setItem(key, JSON.stringify(val));
+        } catch (e) { /* storage non disponibile: la frase resta solo in memoria */ }
+    }
+
+    function getSeen() {
+        var list = readJSON(KEY_SEEN_PREFIX + new Date().getFullYear());
+        return Array.isArray(list) ? list.filter(function (x) { return typeof x === 'string'; }) : [];
+    }
+
+    // Segna un ID come mostrato (in coda = il piu' recente).
+    function markSeen(id) {
+        var seen = getSeen().filter(function (x) { return x !== id; });
+        seen.push(id);
+        if (seen.length > 400) seen = seen.slice(-400);
+        writeJSON(KEY_SEEN_PREFIX + new Date().getFullYear(), seen);
+    }
+
+    function isUsable(data) {
+        return !!(data && data._id && data.content);
+    }
+
+    async function fetchRandom() {
+        var url = API_BASE + '/random?tags=' + encodeURIComponent(TAGS) +
+            '&maxLength=' + MAX_LENGTH;
+        var res = await fetch(url);
+        if (!res.ok) throw new Error('Quotable HTTP ' + res.status);
+        return await res.json();
+    }
+
+    async function fetchById(id) {
+        try {
+            var res = await fetch(API_BASE + '/quotes/' + encodeURIComponent(id));
+            if (!res.ok) return null;
+            var data = await res.json();
+            return isUsable(data) ? data : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Pesca una frase nuova (non vista quest'anno). Se dopo MAX_ATTEMPTS
+    // arrivano solo duplicati, il bacino e' esaurito: si ricomincia dalla
+    // meno recente (il primo ID dell'elenco dell'anno).
+    async function fetchFreshQuote(seen) {
+        for (var attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            var data = await fetchRandom();
+            if (!isUsable(data)) continue;
+            if (seen.indexOf(data._id) === -1) return data;
+        }
+        if (seen.length > 0) {
+            return await fetchById(seen[0]);
+        }
+        return null;
+    }
+
+    async function getDailyQuote() {
+        var today = todayStr();
+        var stored = readJSON(KEY_DAILY);
+
+        // Stessa frase per tutta la giornata.
+        if (stored && stored.date === today && stored.id && stored.content) {
+            return stored;
+        }
+
+        var seen = getSeen();
+        try {
+            var fresh = await fetchFreshQuote(seen);
+            if (fresh) {
+                var quote = {
+                    date: today,
+                    id: fresh._id,
+                    content: fresh.content,
+                    author: fresh.author || ''
+                };
+                writeJSON(KEY_DAILY, quote);
+                markSeen(fresh._id);
+                return quote;
+            }
+        } catch (e) {
+            // Servizio non raggiungibile: si passa al ripiego sotto.
+        }
+
+        // Offline: mantieni la frase del giorno precedente, se esiste.
+        if (stored && stored.id && stored.content) {
+            return stored;
+        }
+
+        // Niente disponibile: il chiamante mostra un testo neutro.
+        return null;
+    }
+
+    // Espone il servizio all'app (bundle) e ai test.
+    var api = {
+        getDailyQuote: getDailyQuote,
+        tags: TAGS,
+        _internals: {
+            todayStr: todayStr,
+            getSeen: getSeen,
+            markSeen: markSeen,
+            fetchFreshQuote: fetchFreshQuote
+        }
+    };
+
+    if (typeof window !== 'undefined') {
+        window.QuoteService = api;
+    }
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = api;
+    }
+})();
+
+
     // === MODULE: APP ===
 
 
@@ -2909,6 +3106,12 @@ class App {
         if (!Views[viewName]) return;
         this.currentView = viewName;
         this.root.innerHTML = Views[viewName]();
+
+        // Transizione dolce tra le schermate (rispetta prefers-reduced-motion via CSS)
+        this.root.classList.remove('view-enter');
+        void this.root.offsetWidth;
+        this.root.classList.add('view-enter');
+        this.renderLastSync();
 
         // Post-render lifecycle
         if (viewName === 'home') this.renderHomeDashboard();
@@ -3525,7 +3728,7 @@ class App {
             }
 
             alertHtml = `
-            <div class="alert-box" style="flex-direction: column; align-items: stretch; gap: 8px;">
+            <div class="alert-box stagger-2" style="flex-direction: column; align-items: stretch; gap: 8px;">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;">
                     <div class="alert-content">
                         <i class="ph ph-warning-circle" style="font-size:1.5rem; flex-shrink:0;"></i>
@@ -3537,23 +3740,23 @@ class App {
             </div>`;
         }
 
-        // 4. Quote (Get existing logic)
-        // We will fetch it and render it inside the dashboard grid
-        const cloudQuote = Store.get(Store.KEYS.DAILY_QUOTE);
-        const quoteText = (cloudQuote && cloudQuote.text) ? `"${cloudQuote.text}"` : '"Caricamento ispirazione..."';
-        const quoteAuthor = (cloudQuote && cloudQuote.author) ? `- ${cloudQuote.author}` : '';
+        // 4. Quote: la frase del giorno arriva da QuoteService (Quotable,
+        // tag legati al lavoro, una al giorno, senza ripetizioni nell'anno).
+        // Stessa posizione e stesso stile di prima; solo la sorgente cambia.
+        const lastSync = Store.formatLastSync();
 
         // RENDER
         container.innerHTML = `
-            <div class="dashboard-header fade-in">
+            <div class="dashboard-header stagger-1">
                 <div class="dashboard-greeting">${greeting}, ${Auth.getCurrentUser() ? (Auth.getCurrentUser().name ? Auth.getCurrentUser().name.split(' ')[0] : Auth.getCurrentUser().username) : 'Fabio'}</div>
                 <div class="dashboard-date">${dateStr}</div>
+                <div id="last-sync-home" class="last-sync-home" title="${lastSync.title}">${lastSync.text}</div>
             </div>
 
             ${alertHtml}
 
             <!-- Stats Row -->
-            <div class="stat-card fade-in">
+            <div class="stat-card stagger-3">
                 <div class="stat-item">
                     <div class="stat-value">${totalHours}h</div>
                     <div class="stat-label">Ore Mese</div>
@@ -3566,14 +3769,13 @@ class App {
             </div>
 
             <!-- Quote Widget (Integrated) -->
-            <div class="quote-widget fade-in" style="margin-top:10px; border:none; padding-top:0;">
-                <p id="daily-quote" class="quote-text">${quoteText}</p>
-                <div id="quote-author" class="quote-author">${quoteAuthor}</div>
+            <div class="quote-widget stagger-4">
+                <p id="daily-quote" class="quote-text">"Caricamento ispirazione..."</p>
+                <div id="quote-author" class="quote-author"></div>
             </div>
         `;
 
-        // Trigger quote interaction if "Loading..."
-        if (!cloudQuote) this.loadQuote();
+        this.loadQuote();
     }
 
     // --- Sync Logic ---
@@ -3592,6 +3794,12 @@ class App {
 
         if (cloudData) {
             Store.mergeCloudData(cloudData);
+
+            // Sincronizzazione riuscita: registra l'orario (resta in
+            // localStorage anche dopo aver riaperto l'app) e aggiorna
+            // l'etichetta "Ultimo aggiornamento" in header e in home.
+            Store.recordSyncTime();
+            this.renderLastSync();
 
             // Se il backend ora distingue gli utenti e c'erano impostazioni
             // stipendio salvate solo in locale, caricale sul cloud.
@@ -3644,6 +3852,23 @@ class App {
         });
     }
 
+    // Aggiorna l'etichetta "Ultimo aggiornamento: ore HH:MM" in header
+    // (riga sotto le azioni) e in home. Tooltip con data e ora complete;
+    // se non c'e' mai stata una sincronizzazione: "Mai sincronizzato".
+    renderLastSync() {
+        const info = Store.formatLastSync();
+        const headerEl = document.getElementById('last-sync-label');
+        if (headerEl) {
+            headerEl.textContent = info.text;
+            headerEl.title = info.title;
+        }
+        const homeEl = document.getElementById('last-sync-home');
+        if (homeEl) {
+            homeEl.textContent = info.text;
+            homeEl.title = info.title;
+        }
+    }
+
     showToast(msg, type = 'success', duration = 3000) {
         let container = document.getElementById('toast-container');
         if (!container) {
@@ -3678,23 +3903,33 @@ class App {
     }
 
     // --- Components logic ---
+    // Frase del giorno: QuoteService (Quotable, tag legati al lavoro).
+    // Una frase al giorno, senza ripetizioni nell'anno; se offline resta
+    // la frase del giorno precedente; se non ce n'e' nessuna, testo neutro.
+    // Le frasi sono in inglese (lingua del servizio): la traduzione in
+    // italiano richiederebbe un servizio apposito, non incluso qui.
     async loadQuote() {
         const el = document.getElementById('daily-quote');
         const authorEl = document.getElementById('quote-author');
         if (!el) return;
 
-        // Try getting from Cloud Sync first
-        const cloudQuote = Store.get(Store.KEYS.DAILY_QUOTE);
+        el.textContent = '"Caricamento ispirazione..."';
+        if (authorEl) authorEl.textContent = '';
 
-        if (cloudQuote && cloudQuote.text) {
-            el.textContent = `"${cloudQuote.text}"`;
-            authorEl.textContent = cloudQuote.author ? `- ${cloudQuote.author}` : '';
-            return;
+        try {
+            const q = window.QuoteService ? await window.QuoteService.getDailyQuote() : null;
+            if (q && q.content) {
+                el.textContent = `"${q.content}"`;
+                if (authorEl) authorEl.textContent = q.author ? `- ${q.author}` : '';
+                return;
+            }
+        } catch (e) {
+            console.warn('loadQuote failed', e);
         }
 
-        // Fallback (Offline/First Load)
-        el.textContent = "\"Caricamento ispirazione...\"";
-        authorEl.textContent = "";
+        // Nessuna frase disponibile (mai una frase scritta nel codice).
+        el.textContent = '"Frase del giorno non disponibile: controlla la connessione e riprova più tardi."';
+        if (authorEl) authorEl.textContent = '';
     }
 
     // --- Report Page ---
@@ -3878,6 +4113,8 @@ class App {
 
         if (result.success) {
             this.showToast('Report salvato!');
+            btn.classList.add('save-confirm');
+            setTimeout(() => btn.classList.remove('save-confirm'), 700);
         } else {
             this.showToast('Salvato Offline: ' + (result.error || 'Network'), 'warning');
         }
