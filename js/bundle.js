@@ -1052,9 +1052,17 @@ const API = {
         let lastError = null;
         for (let i = 0; i < attempts.length; i++) {
             try {
-                const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData', {}, attempts[i]);
+                // Azione leggera getUsers (solo tab Users, ~2 s a caldo
+                // invece di ~8 s del getData intero). Se il backend non
+                // e' ancora aggiornato risponde 'Unknown action' senza
+                // users: ripiego sul getData completo, cosi' il login
+                // non si rompe se i due deploy vanno fuori sincrono.
+                const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getUsers', {}, attempts[i]);
                 const data = await response.json();
-                return data.users || [];
+                if (Array.isArray(data.users)) return data.users;
+                const fallback = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData', {}, attempts[i]);
+                const full = await fallback.json();
+                return full.users || [];
             } catch (error) {
                 lastError = error;
                 // Il timeout si propaga solo dopo l'ultimo tentativo:
@@ -2792,9 +2800,9 @@ const AI = {
                 .map(r => parseInt(r.date.split('-')[2], 10))
         );
 
-        // Non mostrare giorni precedenti all'iscrizione, incluso il giorno
-        // stesso: chi si iscrive durante la giornata non puo' avere un
-        // report per quel giorno (stesso criterio della home).
+        // Non mostrare i giorni STRETTAMENTE precedenti all'iscrizione:
+        // il giorno stesso resta mancante se senza report, anche se
+        // l'iscrizione e' avvenuta dopo le 17:00 (stesso criterio della home).
         const signupDateStr = this._signupDateStr(user);
 
         const missing = [];
@@ -2805,7 +2813,7 @@ const AI = {
                 if (!reportedDays.has(d)) {
                     const dStr = String(d).padStart(2, '0');
                     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
-                    if (signupDateStr && dateStr <= signupDateStr) continue;
+                    if (signupDateStr && dateStr < signupDateStr) continue;
                     missing.push(dateStr);
                 }
             }
@@ -3014,7 +3022,8 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             if (r.type === 'trasferta_estero') estero++;
         });
         // Giorni feriali mancanti nel mese (stesso criterio del controllo locale:
-        // mai i giorni precedenti all'iscrizione, incluso il giorno stesso).
+        // mai i giorni STRETTAMENTE precedenti all'iscrizione; il giorno
+        // stesso resta mancante se senza report).
         let missingDays = 0;
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10) - 1;
@@ -3027,7 +3036,7 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             const dayOfWeek = new Date(year, month, d).getDay();
             if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) {
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-                if (signupDateStr && dateStr <= signupDateStr) continue;
+                if (signupDateStr && dateStr < signupDateStr) continue;
                 missingDays++;
             }
         }
@@ -4692,6 +4701,19 @@ class App {
         if (section) section.innerHTML = await this.buildAdminUserRows();
     }
 
+    // Data della richiesta reset in formato italiano, con fallback sui
+    // campi vecchi (createdAt / date) e controllo di validità: se nessuna
+    // data è valida non mostra mai la scritta "Invalid Date".
+    formatResetRequestDate(req) {
+        const candidates = [req && req.requestedAt, req && req.createdAt, req && req.date];
+        for (const value of candidates) {
+            if (value === null || value === undefined || value === '') continue;
+            const d = new Date(value);
+            if (!isNaN(d.getTime())) return d.toLocaleString('it-IT');
+        }
+        return 'data non disponibile';
+    }
+
     async buildAdminUserRows() {
         const user = Auth.getCurrentUser();
         const otherUsers = Auth.getUsers().filter(u => !u.isPrimary && (!user || u.id !== user.id));
@@ -4753,7 +4775,7 @@ class App {
                     <div style="text-align:left; flex:1; min-width:0; margin-right:8px;">
                         <div style="font-weight:600; font-size:0.88rem; color:var(--text);">${req.userName}</div>
                         <div style="font-size:0.75rem; color:var(--text-muted);">${req.userEmail || req.username}</div>
-                        <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;">Richiesta: ${new Date(req.requestedAt).toLocaleString('it-IT')}</div>
+                        <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;">Richiesta: ${this.formatResetRequestDate(req)}</div>
                     </div>
                     <div style="display:flex; gap:6px; flex-shrink:0;">
                         <button type="button" class="btn btn-sm" style="padding:4px 8px; font-size:0.7rem; background:#facc15; color:#1a1a1a; width:auto;" onclick="app.generateTempPassword('${req.id}', '${req.userId}', '${req.userName}', '${req.userEmail || ''}', '${req.username || ''}')" title="Genera password temporanea">
@@ -7250,7 +7272,7 @@ class App {
                 <!-- Chips Domande Rapide -->
                 <div class="ai-chips-scroll" style="display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:10px;">
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come recupero i miei dati dal database?')">☁️ Recupero dati Cloud</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l''accesso per altri utenti?')">👥 Altri Utenti & Login</button>
+                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l\'accesso per altri utenti?')">👥 Altri Utenti & Login</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Riepilogo ore questo mese')">📊 Riepilogo ore</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('A quanto ammonta il mio stipendio netto?')">💰 Stima stipendio</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Ci sono giorni lavorativi mancanti?')">⚠️ Giorni mancanti</button>
