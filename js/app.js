@@ -933,12 +933,12 @@ class App {
 
     async markResetRequestDone(requestId) {
         // Aggiorna locale
-        const localRequests = JSON.parse(localStorage.getItem('tecnosistem_reset_requests') || '[]');
+        const localRequests = JSON.parse(localStorage.getItem('test_tecnosistem_reset_requests') || '[]');
         const req = localRequests.find(r => r.id === requestId);
         if (req) {
             req.status = 'done';
             req.handledAt = new Date().toISOString();
-            localStorage.setItem('tecnosistem_reset_requests', JSON.stringify(localRequests));
+            localStorage.setItem('test_tecnosistem_reset_requests', JSON.stringify(localRequests));
         }
 
         // Aggiorna Cloud (Google Sheets)
@@ -2426,7 +2426,7 @@ class App {
     // --- History Page ---
     // Pagination state for History view
     getPaginationState() {
-        const key = Store.getUserKey('history_pagination');
+        const key = Store.getUserKey('test_history_pagination');
         const saved = localStorage.getItem(key);
         if (saved) {
             try {
@@ -2437,7 +2437,7 @@ class App {
     }
 
     savePaginationState(state) {
-        const key = Store.getUserKey('history_pagination');
+        const key = Store.getUserKey('test_history_pagination');
         localStorage.setItem(key, JSON.stringify(state));
     }
 
@@ -3651,9 +3651,9 @@ class App {
         }
 
         // Backup locale per compatibilità (non sincronizzato tra dispositivi)
-        const localRequests = JSON.parse(localStorage.getItem('tecnosistem_reset_requests') || '[]');
+        const localRequests = JSON.parse(localStorage.getItem('test_tecnosistem_reset_requests') || '[]');
         localRequests.push(requestData);
-        localStorage.setItem('tecnosistem_reset_requests', JSON.stringify(localRequests));
+        localStorage.setItem('test_tecnosistem_reset_requests', JSON.stringify(localRequests));
 
         document.getElementById('reset-request-modal-overlay')?.remove();
         this.showToast('Richiesta inviata all\'amministratore. Riceverai una password temporanea.', 'success');

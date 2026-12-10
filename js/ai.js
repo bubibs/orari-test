@@ -17,14 +17,14 @@ export const AI = {
 
     // Chiave API opzionale per modelli LLM (es. Google Gemini)
     getApiKey() {
-        return localStorage.getItem('tecnosistem_ai_key') || '';
+        return localStorage.getItem('test_tecnosistem_ai_key') || '';
     },
 
     setApiKey(key) {
         if (key) {
-            localStorage.setItem('tecnosistem_ai_key', key.trim());
+            localStorage.setItem('test_tecnosistem_ai_key', key.trim());
         } else {
-            localStorage.removeItem('tecnosistem_ai_key');
+            localStorage.removeItem('test_tecnosistem_ai_key');
         }
     },
 

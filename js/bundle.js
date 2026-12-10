@@ -6,16 +6,21 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '51826ca21e4a'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '7c377a2d5841'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
 
 const Auth = {
+    // Namespace 'test_': vedi Store.KEYS — il test app gira sullo stesso
+    // dominio della webapp vecchia e il localStorage e' per origine. Con
+    // questo prefisso utenti e sessione del test app sono separati da
+    // quelli della vecchia app; al primo avvio il test app riparte con
+    // storage vuoto e si ripopola solo dal cloud TEST (serve un nuovo login).
     KEYS: {
-        USERS: 'tecnosistem_users',
-        CURRENT_USER: 'tecnosistem_current_user',
-        RESET_REQUESTS: 'tecnosistem_reset_requests'
+        USERS: 'test_tecnosistem_users',
+        CURRENT_USER: 'test_tecnosistem_current_user',
+        RESET_REQUESTS: 'test_tecnosistem_reset_requests'
     },
 
     // Helper per hashing password tramite Web Crypto API con Fallback puro JS (100% offline e file:///)
@@ -236,6 +241,52 @@ const Auth = {
                 }
             }
         });
+
+        // Potatura utenti eliminati: gli utenti locali NON primari assenti
+        // dalla lista cloud vengono rimossi. Prima di questa fix il merge
+        // era solo additivo: un utente cancellato dal foglio o dal pannello
+        // admin su un altro dispositivo restava per sempre nella lista
+        // locale di questo dispositivo.
+        // SICUREZZA: si pota SOLO quando la lista cloud e' stata ricevuta
+        // con successo e non e' vuota — questa funzione viene chiamata solo
+        // dopo un fetch riuscito con lista non vuota (early return sopra e
+        // guard nei chiamanti), mai su fetch fallito o lista vuota. In piu'
+        // non si potano gli utenti creati da meno di 24 ore: una
+        // registrazione il cui salvataggio cloud e' ancora in corso o
+        // fallito non deve sparire al primo sync. Il primario non si pota mai.
+        const cloudIds = new Set();
+        cloudUsers.forEach(cu => {
+            if (!cu) return;
+            if (cu.id) cloudIds.add(String(cu.id));
+            if (cu.username) cloudIds.add(String(cu.username).trim().toLowerCase());
+            if (cu.email) cloudIds.add(String(cu.email).trim().toLowerCase());
+        });
+        const nowMs = Date.now();
+        const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000;
+        const currentUser = this.getCurrentUser();
+        const prunedIds = new Set();
+        for (const [key, u] of map) {
+            if (u.isPrimary) continue;
+            const uid = String(u.id || '');
+            const uname = String(u.username || '').trim().toLowerCase();
+            const uemail = String(u.email || '').trim().toLowerCase();
+            const known = cloudIds.has(uid) || (uname !== '' && cloudIds.has(uname)) || (uemail !== '' && cloudIds.has(uemail));
+            if (known) continue;
+            const createdMs = u.createdAt ? Date.parse(u.createdAt) : NaN;
+            if (!isNaN(createdMs) && (nowMs - createdMs) < PRUNE_GRACE_MS) {
+                console.log('[mergeCloudUsers] Utente locale non sul cloud ma creato da <24h, non potato:', uname || uid);
+                continue;
+            }
+            console.log('[mergeCloudUsers] Potatura utente non piu sul cloud:', uname || uemail || uid);
+            prunedIds.add(uid);
+            map.delete(key);
+        }
+        // Se l'utente della sessione corrente e' stato potato (account
+        // eliminato dall'admin), la sessione viene chiusa: al prossimo
+        // avvio serve un nuovo login.
+        if (currentUser && prunedIds.has(String(currentUser.id || ''))) {
+            this.setCurrentUser(null);
+        }
 
         const merged = Array.from(map.values());
         console.log('[mergeCloudUsers] Merged users count:', merged.length);
@@ -1104,22 +1155,28 @@ const API = {
 
     // === MODULE: STORE ===
 const Store = {
-    // Base Keys
+    // Base Keys — namespace 'test_': l'app di prova gira sullo stesso
+    // dominio della webapp vecchia (bubibs.github.io) e il localStorage
+    // e' per origine, non per percorso. Senza questo prefisso le due app
+    // leggerebbero/scriverebbero le stesse chiavi e i dati locali (report,
+    // utenti, impostazioni) si mescolerebbero. Con il prefisso il test app
+    // parte con storage vuoto e si ripopola solo dal cloud TEST.
     KEYS: {
-        SETTINGS: 'tecnosistem_settings',
-        CONTACTS: 'tecnosistem_contacts',
-        REPORTS: 'tecnosistem_reports',
-        DAILY_QUOTE: 'tecnosistem_quote',
-        QUEUE: 'tecnosistem_sync_queue',
-        SETTINGS_PENDING: 'tecnosistem_settings_pending',
-        LAST_SYNC: 'tecnosistem_last_sync',
-        PUSH_SUBSCRIPTION: 'tecnosistem_push_subscription'
+        SETTINGS: 'test_tecnosistem_settings',
+        CONTACTS: 'test_tecnosistem_contacts',
+        REPORTS: 'test_tecnosistem_reports',
+        DAILY_QUOTE: 'test_tecnosistem_quote',
+        QUEUE: 'test_tecnosistem_sync_queue',
+        SETTINGS_PENDING: 'test_tecnosistem_settings_pending',
+        LAST_SYNC: 'test_tecnosistem_last_sync',
+        PUSH_SUBSCRIPTION: 'test_tecnosistem_push_subscription'
     },
 
     // Calcola la chiave di storage specifica per l'utente loggato.
-    // L'utente primario (Fabio Sandrini) mantiene le chiavi originali senza modifiche,
-    // garantendo al 100% il recupero immediato di tutti i dati storici e cloud già memorizzati.
-    // I nuovi utenti ricevono un namespace dedicato e isolato (es. tecnosistem_reports_user_abc).
+    // Tutte le chiavi hanno gia' il prefisso 'test_' (vedi KEYS sopra),
+    // quindi i dati del test app sono separati da quelli della webapp
+    // vecchia anche per l'utente primario. I nuovi utenti ricevono un
+    // namespace dedicato e isolato (es. test_tecnosistem_reports_user_abc).
     // Eccezione: la rubrica e' condivisa, tutti usano la stessa chiave contatti.
     getUserKey(key) {
         if (key === this.KEYS.DAILY_QUOTE) return key;
@@ -1184,8 +1241,12 @@ const Store = {
     // --- Settings (Month-Specific, per-utente) ---
     // Regola di risoluzione: per il mese M vale l'ultimo mese esplicito <= M;
     // se non c'e' nessun mese esplicito <= M, vale 'default'; altrimenti i
-    // valori di base dell'utente. Un cambio di paga per il mese M vale quindi
-    // per M e per i mesi successivi, MAI per i mesi precedenti.
+    // valori di base dell'utente. L'ereditarietà è PER CAMPO (vedi 3b sotto):
+    // un campo assente nella riga di M viene preso dall'ultimo mese
+    // precedente che lo definisce, così un valore impostato in un mese vale
+    // anche per i mesi successivi con riga già esistente. Un cambio di paga
+    // per il mese M vale quindi per M e per i mesi successivi, MAI per i
+    // mesi precedenti.
     getSettings(monthStr = 'default') {
         const allSettings = this._getSettingsMap();
         const normMonth = this.normalizeMonthKey(monthStr);
@@ -1258,6 +1319,39 @@ const Store = {
             hasDependentSpouse: false,
             reminderReport18: false
         };
+
+        // 3b. Ereditarietà PER CAMPO: la riga scelta (mese M, oppure
+        // l'ultimo mese esplicito <= M) può non contenere i campi "nuovi"
+        // (comune, aliquota/esenzione/anno/scaglioni, coniuge a carico,
+        // promemoria 18:00) se è stata creata prima di quei campi. Per
+        // ogni campo assente (undefined/null) nella riga, cerca il valore
+        // nell'ultimo mese esplicito precedente che lo definisce (o in
+        // 'default'); solo dopo si ripiega sui default hardcoded. Così
+        // l'aliquota del comune, una volta impostata, vale anche per i
+        // mesi successivi con riga già esistente, e un valore esplicito
+        // del mese resta sempre prioritario. I mesi precedenti non
+        // cambiano mai. La riga in storage non viene modificata (copia).
+        if (settings && normMonth && /^\d{4}-\d{2}$/.test(normMonth)) {
+            const earlierMonths = Object.keys(allSettings)
+                .filter(k => /^\d{4}-\d{2}$/.test(k) && k < normMonth)
+                .sort().reverse(); // dal più recente al più vecchio
+            const sources = earlierMonths.map(k => allSettings[k]);
+            if (allSettings['default']) sources.push(allSettings['default']);
+            if (sources.length > 0) {
+                const filled = { ...settings };
+                Object.keys(defaults).forEach(field => {
+                    if (filled[field] === undefined || filled[field] === null) {
+                        for (const src of sources) {
+                            if (src && src[field] !== undefined && src[field] !== null) {
+                                filled[field] = src[field];
+                                break;
+                            }
+                        }
+                    }
+                });
+                settings = filled;
+            }
+        }
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
         if (settings) {
@@ -1416,7 +1510,7 @@ const Store = {
         }
 
         // Migrazione rubrica condivisa: unisci nella chiave condivisa i contatti
-        // rimasti nei vecchi namespace per-utente (tecnosistem_contacts_<id>).
+        // rimasti nei vecchi namespace per-utente (test_tecnosistem_contacts_<id>).
         // Le vecchie chiavi restano intatte come backup e non vengono piu' lette.
         try {
             const sharedRaw = localStorage.getItem(this.KEYS.CONTACTS);
@@ -2047,14 +2141,14 @@ const AI = {
 
     // Chiave API opzionale per modelli LLM (es. Google Gemini)
     getApiKey() {
-        return localStorage.getItem('tecnosistem_ai_key') || '';
+        return localStorage.getItem('test_tecnosistem_ai_key') || '';
     },
 
     setApiKey(key) {
         if (key) {
-            localStorage.setItem('tecnosistem_ai_key', key.trim());
+            localStorage.setItem('test_tecnosistem_ai_key', key.trim());
         } else {
-            localStorage.removeItem('tecnosistem_ai_key');
+            localStorage.removeItem('test_tecnosistem_ai_key');
         }
     },
 
@@ -3101,12 +3195,12 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
     var TAGS = 'motivational|success|wisdom';
     var MAX_ATTEMPTS = 8;
     var MAX_LENGTH = 180;
-    var KEY_DAILY = 'tecnosistem_quote_daily';
-    var KEY_SEEN_PREFIX = 'tecnosistem_quote_seen_';
+    var KEY_DAILY = 'test_tecnosistem_quote_daily';
+    var KEY_SEEN_PREFIX = 'test_tecnosistem_quote_seen_';
     // Citazione italiana del cloud (Apps Script), salvata in locale da
     // Store.mergeCloudData durante la sincronizzazione (chiave non
     // namespaced per utente: la frase del giorno e' uguale per tutti).
-    var KEY_SERVER_QUOTE = 'tecnosistem_quote';
+    var KEY_SERVER_QUOTE = 'test_tecnosistem_quote';
     var API_BASE = 'https://api.quotable.io';
     var DUMMYJSON_BASE = 'https://dummyjson.com';
     var TYPEFIT_URL = 'https://type.fit/api/quotes';
@@ -3672,7 +3766,7 @@ const PushReminder = {
     },
 
     _shownKey(dateStr) {
-        return `tecnosistem_reminder_shown_${this._currentUserId()}_${dateStr}`;
+        return `test_tecnosistem_reminder_shown_${this._currentUserId()}_${dateStr}`;
     },
 
     wasShownToday(dateStr) {
@@ -3789,10 +3883,11 @@ const PushReminder = {
             // Il backend vecchio non ha l'azione savePushSubscription e
             // risponde 'Unknown action': in quel caso la sottoscrizione
             // resta in locale e verra' inviata dopo il deploy Apps Script.
+            // La chiave e' quella namespaced del test app (Store.KEYS).
             try {
-                const key = (window.Store && window.Store.getUserKey)
-                    ? window.Store.getUserKey('tecnosistem_push_subscription')
-                    : 'tecnosistem_push_subscription';
+                const key = (window.Store && window.Store.getUserKey && window.Store.KEYS)
+                    ? window.Store.getUserKey(window.Store.KEYS.PUSH_SUBSCRIPTION)
+                    : 'test_tecnosistem_push_subscription';
                 localStorage.setItem(key, JSON.stringify(sub));
             } catch (e) { /* ignora */ }
             try {
@@ -3902,6 +3997,23 @@ const PushReminder = {
     async init() {
         if (!this.isSupported()) return;
         try { await this.ensureServiceWorker(); } catch (e) { /* ignora */ }
+        // Re-sync sottoscrizione push esistente: dopo il cambio di
+        // namespace dello storage ('test_...') la copia locale della
+        // sottoscrizione va persa. Se il permesso e' gia' concesso e nel
+        // browser esiste ancora una sottoscrizione, la si rilegge e la si
+        // rimanda al cloud (best-effort, una sola volta: dopo il primo
+        // re-sync la copia locale esiste e non si ripete). Se il permesso
+        // non c'e', non si chiede nulla qui: serve il pulsante
+        // "Attiva notifiche" (gesto dell'utente).
+        try {
+            if (this.permission() === 'granted' && this.VAPID_PUBLIC_KEY) {
+                const localKey = (window.Store && window.Store.getUserKey && window.Store.KEYS)
+                    ? window.Store.getUserKey(window.Store.KEYS.PUSH_SUBSCRIPTION)
+                    : null;
+                const hasLocal = localKey ? localStorage.getItem(localKey) : null;
+                if (!hasLocal) await this.subscribe();
+            }
+        } catch (e) { /* best-effort: il promemoria locale resta attivo */ }
         try { await this.checkAndNotify(); } catch (e) { /* ignora */ }
         this.schedule();
     },
@@ -4982,12 +5094,12 @@ class App {
 
     async markResetRequestDone(requestId) {
         // Aggiorna locale
-        const localRequests = JSON.parse(localStorage.getItem('tecnosistem_reset_requests') || '[]');
+        const localRequests = JSON.parse(localStorage.getItem('test_tecnosistem_reset_requests') || '[]');
         const req = localRequests.find(r => r.id === requestId);
         if (req) {
             req.status = 'done';
             req.handledAt = new Date().toISOString();
-            localStorage.setItem('tecnosistem_reset_requests', JSON.stringify(localRequests));
+            localStorage.setItem('test_tecnosistem_reset_requests', JSON.stringify(localRequests));
         }
 
         // Aggiorna Cloud (Google Sheets)
@@ -6475,7 +6587,7 @@ class App {
     // --- History Page ---
     // Pagination state for History view
     getPaginationState() {
-        const key = Store.getUserKey('history_pagination');
+        const key = Store.getUserKey('test_history_pagination');
         const saved = localStorage.getItem(key);
         if (saved) {
             try {
@@ -6486,7 +6598,7 @@ class App {
     }
 
     savePaginationState(state) {
-        const key = Store.getUserKey('history_pagination');
+        const key = Store.getUserKey('test_history_pagination');
         localStorage.setItem(key, JSON.stringify(state));
     }
 
@@ -7700,9 +7812,9 @@ class App {
         }
 
         // Backup locale per compatibilità (non sincronizzato tra dispositivi)
-        const localRequests = JSON.parse(localStorage.getItem('tecnosistem_reset_requests') || '[]');
+        const localRequests = JSON.parse(localStorage.getItem('test_tecnosistem_reset_requests') || '[]');
         localRequests.push(requestData);
-        localStorage.setItem('tecnosistem_reset_requests', JSON.stringify(localRequests));
+        localStorage.setItem('test_tecnosistem_reset_requests', JSON.stringify(localRequests));
 
         document.getElementById('reset-request-modal-overlay')?.remove();
         this.showToast('Richiesta inviata all\'amministratore. Riceverai una password temporanea.', 'success');

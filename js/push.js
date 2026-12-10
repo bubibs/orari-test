@@ -73,7 +73,7 @@ const PushReminder = {
     },
 
     _shownKey(dateStr) {
-        return `tecnosistem_reminder_shown_${this._currentUserId()}_${dateStr}`;
+        return `test_tecnosistem_reminder_shown_${this._currentUserId()}_${dateStr}`;
     },
 
     wasShownToday(dateStr) {
@@ -190,10 +190,11 @@ const PushReminder = {
             // Il backend vecchio non ha l'azione savePushSubscription e
             // risponde 'Unknown action': in quel caso la sottoscrizione
             // resta in locale e verra' inviata dopo il deploy Apps Script.
+            // La chiave e' quella namespaced del test app (Store.KEYS).
             try {
-                const key = (window.Store && window.Store.getUserKey)
-                    ? window.Store.getUserKey('tecnosistem_push_subscription')
-                    : 'tecnosistem_push_subscription';
+                const key = (window.Store && window.Store.getUserKey && window.Store.KEYS)
+                    ? window.Store.getUserKey(window.Store.KEYS.PUSH_SUBSCRIPTION)
+                    : 'test_tecnosistem_push_subscription';
                 localStorage.setItem(key, JSON.stringify(sub));
             } catch (e) { /* ignora */ }
             try {
@@ -303,6 +304,23 @@ const PushReminder = {
     async init() {
         if (!this.isSupported()) return;
         try { await this.ensureServiceWorker(); } catch (e) { /* ignora */ }
+        // Re-sync sottoscrizione push esistente: dopo il cambio di
+        // namespace dello storage ('test_...') la copia locale della
+        // sottoscrizione va persa. Se il permesso e' gia' concesso e nel
+        // browser esiste ancora una sottoscrizione, la si rilegge e la si
+        // rimanda al cloud (best-effort, una sola volta: dopo il primo
+        // re-sync la copia locale esiste e non si ripete). Se il permesso
+        // non c'e', non si chiede nulla qui: serve il pulsante
+        // "Attiva notifiche" (gesto dell'utente).
+        try {
+            if (this.permission() === 'granted' && this.VAPID_PUBLIC_KEY) {
+                const localKey = (window.Store && window.Store.getUserKey && window.Store.KEYS)
+                    ? window.Store.getUserKey(window.Store.KEYS.PUSH_SUBSCRIPTION)
+                    : null;
+                const hasLocal = localKey ? localStorage.getItem(localKey) : null;
+                if (!hasLocal) await this.subscribe();
+            }
+        } catch (e) { /* best-effort: il promemoria locale resta attivo */ }
         try { await this.checkAndNotify(); } catch (e) { /* ignora */ }
         this.schedule();
     },

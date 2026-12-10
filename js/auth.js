@@ -1,10 +1,15 @@
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
 
 export const Auth = {
+    // Namespace 'test_': vedi Store.KEYS — il test app gira sullo stesso
+    // dominio della webapp vecchia e il localStorage e' per origine. Con
+    // questo prefisso utenti e sessione del test app sono separati da
+    // quelli della vecchia app; al primo avvio il test app riparte con
+    // storage vuoto e si ripopola solo dal cloud TEST (serve un nuovo login).
     KEYS: {
-        USERS: 'tecnosistem_users',
-        CURRENT_USER: 'tecnosistem_current_user',
-        RESET_REQUESTS: 'tecnosistem_reset_requests'
+        USERS: 'test_tecnosistem_users',
+        CURRENT_USER: 'test_tecnosistem_current_user',
+        RESET_REQUESTS: 'test_tecnosistem_reset_requests'
     },
 
     // Helper per hashing password tramite Web Crypto API con Fallback puro JS (100% offline e file:///)
@@ -225,6 +230,52 @@ export const Auth = {
                 }
             }
         });
+
+        // Potatura utenti eliminati: gli utenti locali NON primari assenti
+        // dalla lista cloud vengono rimossi. Prima di questa fix il merge
+        // era solo additivo: un utente cancellato dal foglio o dal pannello
+        // admin su un altro dispositivo restava per sempre nella lista
+        // locale di questo dispositivo.
+        // SICUREZZA: si pota SOLO quando la lista cloud e' stata ricevuta
+        // con successo e non e' vuota — questa funzione viene chiamata solo
+        // dopo un fetch riuscito con lista non vuota (early return sopra e
+        // guard nei chiamanti), mai su fetch fallito o lista vuota. In piu'
+        // non si potano gli utenti creati da meno di 24 ore: una
+        // registrazione il cui salvataggio cloud e' ancora in corso o
+        // fallito non deve sparire al primo sync. Il primario non si pota mai.
+        const cloudIds = new Set();
+        cloudUsers.forEach(cu => {
+            if (!cu) return;
+            if (cu.id) cloudIds.add(String(cu.id));
+            if (cu.username) cloudIds.add(String(cu.username).trim().toLowerCase());
+            if (cu.email) cloudIds.add(String(cu.email).trim().toLowerCase());
+        });
+        const nowMs = Date.now();
+        const PRUNE_GRACE_MS = 24 * 60 * 60 * 1000;
+        const currentUser = this.getCurrentUser();
+        const prunedIds = new Set();
+        for (const [key, u] of map) {
+            if (u.isPrimary) continue;
+            const uid = String(u.id || '');
+            const uname = String(u.username || '').trim().toLowerCase();
+            const uemail = String(u.email || '').trim().toLowerCase();
+            const known = cloudIds.has(uid) || (uname !== '' && cloudIds.has(uname)) || (uemail !== '' && cloudIds.has(uemail));
+            if (known) continue;
+            const createdMs = u.createdAt ? Date.parse(u.createdAt) : NaN;
+            if (!isNaN(createdMs) && (nowMs - createdMs) < PRUNE_GRACE_MS) {
+                console.log('[mergeCloudUsers] Utente locale non sul cloud ma creato da <24h, non potato:', uname || uid);
+                continue;
+            }
+            console.log('[mergeCloudUsers] Potatura utente non piu sul cloud:', uname || uemail || uid);
+            prunedIds.add(uid);
+            map.delete(key);
+        }
+        // Se l'utente della sessione corrente e' stato potato (account
+        // eliminato dall'admin), la sessione viene chiusa: al prossimo
+        // avvio serve un nuovo login.
+        if (currentUser && prunedIds.has(String(currentUser.id || ''))) {
+            this.setCurrentUser(null);
+        }
 
         const merged = Array.from(map.values());
         console.log('[mergeCloudUsers] Merged users count:', merged.length);

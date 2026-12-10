@@ -1,20 +1,26 @@
 export const Store = {
-    // Base Keys
+    // Base Keys — namespace 'test_': l'app di prova gira sullo stesso
+    // dominio della webapp vecchia (bubibs.github.io) e il localStorage
+    // e' per origine, non per percorso. Senza questo prefisso le due app
+    // leggerebbero/scriverebbero le stesse chiavi e i dati locali (report,
+    // utenti, impostazioni) si mescolerebbero. Con il prefisso il test app
+    // parte con storage vuoto e si ripopola solo dal cloud TEST.
     KEYS: {
-        SETTINGS: 'tecnosistem_settings',
-        CONTACTS: 'tecnosistem_contacts',
-        REPORTS: 'tecnosistem_reports',
-        DAILY_QUOTE: 'tecnosistem_quote',
-        QUEUE: 'tecnosistem_sync_queue',
-        SETTINGS_PENDING: 'tecnosistem_settings_pending',
-        LAST_SYNC: 'tecnosistem_last_sync',
-        PUSH_SUBSCRIPTION: 'tecnosistem_push_subscription'
+        SETTINGS: 'test_tecnosistem_settings',
+        CONTACTS: 'test_tecnosistem_contacts',
+        REPORTS: 'test_tecnosistem_reports',
+        DAILY_QUOTE: 'test_tecnosistem_quote',
+        QUEUE: 'test_tecnosistem_sync_queue',
+        SETTINGS_PENDING: 'test_tecnosistem_settings_pending',
+        LAST_SYNC: 'test_tecnosistem_last_sync',
+        PUSH_SUBSCRIPTION: 'test_tecnosistem_push_subscription'
     },
 
     // Calcola la chiave di storage specifica per l'utente loggato.
-    // L'utente primario (Fabio Sandrini) mantiene le chiavi originali senza modifiche,
-    // garantendo al 100% il recupero immediato di tutti i dati storici e cloud già memorizzati.
-    // I nuovi utenti ricevono un namespace dedicato e isolato (es. tecnosistem_reports_user_abc).
+    // Tutte le chiavi hanno gia' il prefisso 'test_' (vedi KEYS sopra),
+    // quindi i dati del test app sono separati da quelli della webapp
+    // vecchia anche per l'utente primario. I nuovi utenti ricevono un
+    // namespace dedicato e isolato (es. test_tecnosistem_reports_user_abc).
     // Eccezione: la rubrica e' condivisa, tutti usano la stessa chiave contatti.
     getUserKey(key) {
         if (key === this.KEYS.DAILY_QUOTE) return key;
@@ -79,8 +85,12 @@ export const Store = {
     // --- Settings (Month-Specific, per-utente) ---
     // Regola di risoluzione: per il mese M vale l'ultimo mese esplicito <= M;
     // se non c'e' nessun mese esplicito <= M, vale 'default'; altrimenti i
-    // valori di base dell'utente. Un cambio di paga per il mese M vale quindi
-    // per M e per i mesi successivi, MAI per i mesi precedenti.
+    // valori di base dell'utente. L'ereditarietà è PER CAMPO (vedi 3b sotto):
+    // un campo assente nella riga di M viene preso dall'ultimo mese
+    // precedente che lo definisce, così un valore impostato in un mese vale
+    // anche per i mesi successivi con riga già esistente. Un cambio di paga
+    // per il mese M vale quindi per M e per i mesi successivi, MAI per i
+    // mesi precedenti.
     getSettings(monthStr = 'default') {
         const allSettings = this._getSettingsMap();
         const normMonth = this.normalizeMonthKey(monthStr);
@@ -153,6 +163,39 @@ export const Store = {
             hasDependentSpouse: false,
             reminderReport18: false
         };
+
+        // 3b. Ereditarietà PER CAMPO: la riga scelta (mese M, oppure
+        // l'ultimo mese esplicito <= M) può non contenere i campi "nuovi"
+        // (comune, aliquota/esenzione/anno/scaglioni, coniuge a carico,
+        // promemoria 18:00) se è stata creata prima di quei campi. Per
+        // ogni campo assente (undefined/null) nella riga, cerca il valore
+        // nell'ultimo mese esplicito precedente che lo definisce (o in
+        // 'default'); solo dopo si ripiega sui default hardcoded. Così
+        // l'aliquota del comune, una volta impostata, vale anche per i
+        // mesi successivi con riga già esistente, e un valore esplicito
+        // del mese resta sempre prioritario. I mesi precedenti non
+        // cambiano mai. La riga in storage non viene modificata (copia).
+        if (settings && normMonth && /^\d{4}-\d{2}$/.test(normMonth)) {
+            const earlierMonths = Object.keys(allSettings)
+                .filter(k => /^\d{4}-\d{2}$/.test(k) && k < normMonth)
+                .sort().reverse(); // dal più recente al più vecchio
+            const sources = earlierMonths.map(k => allSettings[k]);
+            if (allSettings['default']) sources.push(allSettings['default']);
+            if (sources.length > 0) {
+                const filled = { ...settings };
+                Object.keys(defaults).forEach(field => {
+                    if (filled[field] === undefined || filled[field] === null) {
+                        for (const src of sources) {
+                            if (src && src[field] !== undefined && src[field] !== null) {
+                                filled[field] = src[field];
+                                break;
+                            }
+                        }
+                    }
+                });
+                settings = filled;
+            }
+        }
 
         // If settings found, merge with defaults to ensure all keys exist and are numeric
         if (settings) {
@@ -311,7 +354,7 @@ export const Store = {
         }
 
         // Migrazione rubrica condivisa: unisci nella chiave condivisa i contatti
-        // rimasti nei vecchi namespace per-utente (tecnosistem_contacts_<id>).
+        // rimasti nei vecchi namespace per-utente (test_tecnosistem_contacts_<id>).
         // Le vecchie chiavi restano intatte come backup e non vengono piu' lette.
         try {
             const sharedRaw = localStorage.getItem(this.KEYS.CONTACTS);

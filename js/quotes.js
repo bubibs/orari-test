@@ -45,12 +45,12 @@
     var TAGS = 'motivational|success|wisdom';
     var MAX_ATTEMPTS = 8;
     var MAX_LENGTH = 180;
-    var KEY_DAILY = 'tecnosistem_quote_daily';
-    var KEY_SEEN_PREFIX = 'tecnosistem_quote_seen_';
+    var KEY_DAILY = 'test_tecnosistem_quote_daily';
+    var KEY_SEEN_PREFIX = 'test_tecnosistem_quote_seen_';
     // Citazione italiana del cloud (Apps Script), salvata in locale da
     // Store.mergeCloudData durante la sincronizzazione (chiave non
     // namespaced per utente: la frase del giorno e' uguale per tutti).
-    var KEY_SERVER_QUOTE = 'tecnosistem_quote';
+    var KEY_SERVER_QUOTE = 'test_tecnosistem_quote';
     var API_BASE = 'https://api.quotable.io';
     var DUMMYJSON_BASE = 'https://dummyjson.com';
     var TYPEFIT_URL = 'https://type.fit/api/quotes';
