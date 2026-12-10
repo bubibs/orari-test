@@ -26,7 +26,7 @@ const PushReminder = {
     // Si genera con: npx web-push generate-vapid-keys
     // La chiave PRIVATA non va mai nel codice: va nei segreti del Worker.
     // Finche' e' vuota, niente sottoscrizione push: solo promemoria locale.
-    VAPID_PUBLIC_KEY: '',
+    VAPID_PUBLIC_KEY: 'BK-t0mJfOWFyOdk7EPtIjB2NmrE22j4UzHyYlwzf3CB5ctYLeurPH4A3HFd-FzRma8mchDcPjZTtj_-9eYo3mgI',
 
     REMINDER_HOUR: 18,
     CHECK_INTERVAL_MS: 5 * 60 * 1000,
