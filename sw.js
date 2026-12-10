@@ -1,5 +1,9 @@
 // Service worker Orari TS — notifiche push (promemoria report ore 18:00).
 // Ambito: /orari-test/ su GitHub Pages (sw.js alla radice del sito).
+// NOTA CACHE: questo service worker NON ha un handler 'fetch' di proposito:
+// non mette mai in cache ne' serve copie vecchie di bundle.js, style.css o
+// index.html. Gli aggiornamenti arrivano con URL versionati (?v=<hash>)
+// e con il controllo in js/update-check.js + version.json.
 // - 'push': il server (relay Cloudflare) invia { title, body, date, url };
 //   qui viene mostrata la notifica, anche ad app chiusa.
 // - 'notificationclick': apre (o riporta in primo piano) l'app sulla

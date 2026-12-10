@@ -437,6 +437,16 @@ class App {
 
     async init() {
         console.log('[init] Starting initialization...');
+
+        // Controllo aggiornamenti (banner poco invasivo se c'e' una
+        // versione nuova online; mai ricarica automatica). Non blocca
+        // l'avvio: gira in sottofondo.
+        try {
+            if (window.UpdateCheck && typeof window.UpdateCheck.init === 'function') {
+                window.UpdateCheck.init();
+            }
+        } catch (e) { console.warn('UpdateCheck init fallito:', e); }
+
         await Auth.init();
         window.auth = Auth;
 

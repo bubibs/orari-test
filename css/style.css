@@ -1435,3 +1435,36 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
     .btn-loading .ph-circle-notch { animation: none; }
 }
+
+/* --- Banner aggiornamento disponibile (js/update-check.js) ---
+   Poco invasivo: fisso in basso, non blocca la pagina, si chiude con la X
+   (solo per quella versione). Il tocco ricarica con ?v=<nuova versione>. */
+.update-banner {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.97);
+    border: 1px solid var(--primary);
+    border-radius: 12px;
+    padding: 10px 12px;
+    color: #fff;
+    font-size: 0.9rem;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+}
+.update-banner-text { flex: 1; }
+.update-banner-dismiss {
+    background: none;
+    border: none;
+    color: var(--primary);
+    font-size: 1.1rem;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 4px 6px;
+    line-height: 1;
+}

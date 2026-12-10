@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const jsDir = path.join(__dirname, 'js');
 
@@ -13,6 +14,7 @@ const files = [
     'quotes.js',
     'comuni.js',
     'push.js',
+    'update-check.js',
     'app.js'
 ];
 
@@ -26,9 +28,11 @@ if (fs.existsSync(bundlePath)) {
 }
 
 // Costruisci il nuovo bundle
-let bundleContent = `// TECNOSISTEM ORARI TS - STANDALONE BUNDLE (v2.7)
+let bundleContent = `// TECNOSISTEM ORARI TS - STANDALONE BUNDLE
 // Compatibile sia con protocollo http/https che con file:/// locale senza errori CORS
 // Generato da build-bundle.js - non modificare manualmente
+// Versione = hash del contenuto (iniettata sotto come window.ORARI_APP_VERSION;
+// vedi version.json e js/update-check.js per il controllo aggiornamenti)
 
 (function() {
     'use strict';
@@ -59,6 +63,52 @@ bundleContent += `
 })();
 `;
 
+// --- Cache-busting automatico (niente piu' bump manuali di ?v=) ---
+// Hash del contenuto di bundle + css/style.css: cambia solo quando cambia
+// davvero qualcosa, cosi' ogni deploy ha URL diversi e il browser scarica
+// i file nuovi senza svuotare la cache a mano. La versione viene iniettata
+// nel bundle (window.ORARI_APP_VERSION) e scritta in version.json, che
+// l'app confronta all'avvio (vedi js/update-check.js).
+const cssPath = path.join(__dirname, 'css', 'style.css');
+let cssContent = '';
+try { cssContent = fs.readFileSync(cssPath, 'utf8'); } catch (e) { console.error('Errore leggendo css/style.css:', e.message); }
+const versionHash = crypto.createHash('sha256')
+    .update(bundleContent, 'utf8')
+    .update(cssContent, 'utf8')
+    .digest('hex')
+    .slice(0, 12);
+
+bundleContent = bundleContent.replace(
+    "    'use strict';",
+    "    'use strict';\n    window.ORARI_APP_VERSION = '" + versionHash + "'; // iniettata dalla build (vedi version.json)"
+);
+
 fs.writeFileSync(bundlePath, bundleContent);
 console.log('Bundle aggiornato con successo!');
 console.log('File inclusi:', files.join(', '));
+console.log('Versione (hash contenuto):', versionHash);
+
+// version.json: marcatore letto dall'app con cache: no-store.
+fs.writeFileSync(
+    path.join(__dirname, 'version.json'),
+    JSON.stringify({ version: versionHash, builtAt: new Date().toISOString() }, null, 2) + '\n'
+);
+console.log('version.json scritto.');
+
+// Riscrive i riferimenti con ?v=<hash> in index.html (e user-management.html):
+// a ogni build gli URL cambiano, quindi il browser non puo' servire copie
+// vecchie di bundle.js e style.css.
+['index.html', 'user-management.html'].forEach((htmlFile) => {
+    const htmlPath = path.join(__dirname, htmlFile);
+    if (!fs.existsSync(htmlPath)) return;
+    let html = fs.readFileSync(htmlPath, 'utf8');
+    const before = html;
+    html = html.replace(/(src="js\/bundle\.js)(\?v=[^"]*)?(")/, '$1?v=' + versionHash + '$3');
+    html = html.replace(/(href="css\/style\.css)(\?v=[^"]*)?(")/g, '$1?v=' + versionHash + '$3');
+    if (html !== before) {
+        fs.writeFileSync(htmlPath, html);
+        console.log(htmlFile + ': riferimenti aggiornati a ?v=' + versionHash);
+    } else {
+        console.log(htmlFile + ': nessun riferimento da aggiornare (verificare).');
+    }
+});
