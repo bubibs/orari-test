@@ -3353,7 +3353,7 @@ class App {
                 <!-- Chips Domande Rapide -->
                 <div class="ai-chips-scroll" style="display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:10px;">
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come recupero i miei dati dal database?')">☁️ Recupero dati Cloud</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l\'accesso per altri utenti?')">👥 Altri Utenti & Login</button>
+                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l\\'accesso per altri utenti?')">👥 Altri Utenti & Login</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Riepilogo ore questo mese')">📊 Riepilogo ore</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('A quanto ammonta il mio stipendio netto?')">💰 Stima stipendio</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Ci sono giorni lavorativi mancanti?')">⚠️ Giorni mancanti</button>
