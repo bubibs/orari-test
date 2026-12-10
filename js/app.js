@@ -2958,34 +2958,46 @@ class App {
     // detrazione per coniuge a carico (TUIR art. 12) e l'addizionale
     // comunale (aliquota del Comune di residenza) entrano nel cumulato
     // con lo stesso metodo delle altre voci.
-    _fiscoCumulato(monthTaxables, upto, year, opts) {
+    // `mesiConReddito` (facoltativo, default = `upto`): mesi da gennaio
+    // a `upto` con imponibile > 0. Le voci annuali (detrazione lavoro
+    // dipendente TUIR art. 13, cuneo, detrazione coniuge, somma esente
+    // e trattamento integrativo) sono rapportate a questi mesi, non ai
+    // mesi trascorsi: in busta paga le detrazioni spettano solo per il
+    // periodo di lavoro nell'anno. Chi lavora tutto l'anno ha
+    // mesiConReddito = upto e il risultato non cambia. La proiezione
+    // del reddito e le addizionali restano invece rapportate a `upto`.
+    _fiscoCumulato(monthTaxables, upto, year, opts, mesiConReddito) {
         if (upto <= 0) return { irpefNetta: 0, detrazioni: 0, sommaEsente: 0, trattamento: 0, addizionali: 0, addComunale: 0, detrConiuge: 0 };
+        if (mesiConReddito === undefined || mesiConReddito === null) mesiConReddito = upto;
+        mesiConReddito = Math.max(0, Math.min(mesiConReddito, upto));
         const cumTaxable = monthTaxables.slice(0, upto).reduce((s, x) => s + x, 0);
         const redditoAnnuoPrevisto = cumTaxable * 12 / upto;
         const irpefLordaAnnua = this._irpefLordaAnnua(redditoAnnuoPrevisto, year);
         const irpefLordaCum = irpefLordaAnnua / 12 * upto;
         const detrAnnua = this._detrazioneLavoroDipendente(redditoAnnuoPrevisto);
         // Le detrazioni non possono superare l'imposta lorda dovuta.
-        const detrCum = Math.min(detrAnnua / 12 * upto, irpefLordaCum);
+        // Rapportate ai mesi con reddito, non ai mesi trascorsi.
+        const detrCum = Math.min(detrAnnua / 12 * mesiConReddito, irpefLordaCum);
         const cuneoDetrAnnua = this._cuneoDetrazione(redditoAnnuoPrevisto);
-        const cuneoDetrCum = Math.min(cuneoDetrAnnua / 12 * upto, Math.max(0, irpefLordaCum - detrCum));
+        const cuneoDetrCum = Math.min(cuneoDetrAnnua / 12 * mesiConReddito, Math.max(0, irpefLordaCum - detrCum));
         // Detrazione per coniuge a carico (TUIR art. 12): annua, rapportata
-        // ai mesi trascorsi e limitata all'imposta residua dopo le altre
+        // ai mesi con reddito e limitata all'imposta residua dopo le altre
         // detrazioni. Con reddito a zero vale zero (niente 250 € fissi).
         let detrConiugeCum = 0;
         if (opts && opts.hasDependentSpouse) {
             const detrConiugeAnnua = this._detrazioneConiuge(redditoAnnuoPrevisto);
-            detrConiugeCum = Math.min(detrConiugeAnnua / 12 * upto, Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum));
+            detrConiugeCum = Math.min(detrConiugeAnnua / 12 * mesiConReddito, Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum));
         }
         const irpefNetta = Math.max(0, irpefLordaCum - detrCum - cuneoDetrCum - detrConiugeCum);
-        const sommaEsente = this._cuneoSommaEsente(redditoAnnuoPrevisto) / 12 * upto;
+        const sommaEsente = this._cuneoSommaEsente(redditoAnnuoPrevisto) / 12 * mesiConReddito;
         // Trattamento integrativo (max 100 €/mese): reddito previsto fino a
-        // 15.000 € e solo se l'imposta lorda supera la detrazione - 75 €.
+        // 15.000 € e solo se l'imposta lorda supera la detrazione
+        // (rapportata ai mesi con reddito) - 75 €.
         // Sopra i 15.000 € servirebbero le detrazioni per carichi/spese,
         // che l'app non conosce: in quel caso vale 0.
         let trattamento = 0;
-        if (redditoAnnuoPrevisto <= 15000 && irpefLordaAnnua > detrAnnua - 75) {
-            trattamento = 100 * upto;
+        if (redditoAnnuoPrevisto <= 15000 && irpefLordaAnnua > (detrAnnua / 12 * mesiConReddito) - 75) {
+            trattamento = 100 * mesiConReddito;
         }
         const addizionali = this._addizionaleRegionaleLombardia(redditoAnnuoPrevisto) / 12 * upto;
         const addComunale = (opts && opts.comunale)
@@ -3067,8 +3079,12 @@ class App {
             const lordoM = (m === monthNum) ? parts.lordo : this._salaryMonthParts(key).lordo;
             monthTaxables.push((lordoM - lordoM * this._inpsRate()));
         }
-        const cur = this._fiscoCumulato(monthTaxables, monthNum, year, this._fiscoOpts(parts.settings));
-        const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year, this._fiscoOpts(parts.settings));
+        // Mesi con reddito da gennaio a `upto`: le detrazioni annuali
+        // spettano solo per il periodo lavorato (vedi _fiscoCumulato).
+        // L'imponibile è > 0 se e solo se il lordo del mese è > 0.
+        const mesiConReddito = (upto) => monthTaxables.slice(0, upto).filter(x => x > 0).length;
+        const cur = this._fiscoCumulato(monthTaxables, monthNum, year, this._fiscoOpts(parts.settings), mesiConReddito(monthNum));
+        const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year, this._fiscoOpts(parts.settings), mesiConReddito(monthNum - 1));
         const inps = parts.lordo * this._inpsRate();
         const irpef = Math.max(0, cur.irpefNetta - prev.irpefNetta);
         const detrazioni = Math.max(0, cur.detrazioni - prev.detrazioni);
