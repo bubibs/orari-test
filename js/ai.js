@@ -773,9 +773,9 @@ export const AI = {
                 .map(r => parseInt(r.date.split('-')[2], 10))
         );
 
-        // Non mostrare giorni precedenti all'iscrizione, incluso il giorno
-        // stesso: chi si iscrive durante la giornata non puo' avere un
-        // report per quel giorno (stesso criterio della home).
+        // Non mostrare i giorni STRETTAMENTE precedenti all'iscrizione:
+        // il giorno stesso resta mancante se senza report, anche se
+        // l'iscrizione e' avvenuta dopo le 17:00 (stesso criterio della home).
         const signupDateStr = this._signupDateStr(user);
 
         const missing = [];
@@ -786,7 +786,7 @@ export const AI = {
                 if (!reportedDays.has(d)) {
                     const dStr = String(d).padStart(2, '0');
                     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
-                    if (signupDateStr && dateStr <= signupDateStr) continue;
+                    if (signupDateStr && dateStr < signupDateStr) continue;
                     missing.push(dateStr);
                 }
             }
@@ -995,7 +995,8 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             if (r.type === 'trasferta_estero') estero++;
         });
         // Giorni feriali mancanti nel mese (stesso criterio del controllo locale:
-        // mai i giorni precedenti all'iscrizione, incluso il giorno stesso).
+        // mai i giorni STRETTAMENTE precedenti all'iscrizione; il giorno
+        // stesso resta mancante se senza report).
         let missingDays = 0;
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10) - 1;
@@ -1008,7 +1009,7 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
             const dayOfWeek = new Date(year, month, d).getDay();
             if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) {
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-                if (signupDateStr && dateStr <= signupDateStr) continue;
+                if (signupDateStr && dateStr < signupDateStr) continue;
                 missingDays++;
             }
         }
