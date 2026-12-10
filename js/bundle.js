@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '7c377a2d5841'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '416f2be19912'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -96,7 +96,12 @@ const Auth = {
     // password salvata non viene mai sovrascritta: l'hash valido arriva
     // dal cloud (vedi mergeCloudUsers) oppure viene impostato
     // dall'amministratore con "Cambia password" / reset admin.
-    // Nota: admin può accedere con username 'fabio.sandrini' o email 'fabio.sandrini@tecnosistem.com' (o legacy 'bubibs'/'bubibs@gmail.com')
+    // Nota: admin accede con username 'bubibs' o email 'bubibs@gmail.com'
+    // (o legacy 'fabio.sandrini'/'fabio.sandrini@tecnosistem.com').
+    // MAI sovrascrivere username/email di un primario esistente: l'identita'
+    // reale e' bubibs / bubibs@gmail.com; le vecchie versioni la riscrivevano
+    // a fabio.sandrini / fabio.sandrini@tecnosistem.com a ogni avvio e cosi'
+    // si era corrotta anche la riga sul foglio.
     async init() {
         let users = this.getUsers();
 
@@ -106,8 +111,8 @@ const Auth = {
             primaryUser = {
                 id: 'fabio_sandrini',
                 name: 'Fabio Sandrini',
-                username: 'fabio.sandrini',
-                email: 'fabio.sandrini@tecnosistem.com',
+                username: 'bubibs',
+                email: 'bubibs@gmail.com',
                 phone: '',
                 passwordHash: '',
                 needsPasswordSetup: true,
@@ -117,11 +122,11 @@ const Auth = {
             };
             users.unshift(primaryUser);
         } else {
-            // Aggiorna solo i dati anagrafici dell'utente principale (mai la password).
+            // Aggiorna solo id/nome/flag dell'utente principale (mai la
+            // password e mai username/email: se l'utente esiste, la sua
+            // identita' resta quella che ha, anche se legacy).
             primaryUser.id = 'fabio_sandrini';
             primaryUser.name = 'Fabio Sandrini';
-            primaryUser.username = 'fabio.sandrini';
-            primaryUser.email = 'fabio.sandrini@tecnosistem.com';
             primaryUser.isPrimary = true;
         }
 
@@ -182,9 +187,12 @@ const Auth = {
             // esistente non viene mai sovrascritta dal cloud. Cosi' un nuovo
             // dispositivo puo' recuperare la password reale dal cloud senza che
             // nel codice esista piu' alcuna password predefinita.
-            const isAdminUser = uemail === 'fabio.sandrini@tecnosistem.com' || uname === 'fabio.sandrini' || uname === 'fabio.sandrin' ||
-                uemail === 'bubibs@gmail.com' || uname === 'bubibs' || uname === 'bubib' ||
-                cu.isPrimary === true || cu.isprimary === true;
+            // Admin SOLO per identificatore (username/email negli alias admin),
+            // MAI per cu.isPrimary: un secondo utente con isPrimary=true sul
+            // foglio (es. test.rubrica) deve prendere il ramo normale, altrimenti
+            // la pulizia del segnaposto qui sotto cancellerebbe il primario
+            // appena importato e il login fallirebbe ("Utente non trovato").
+            const isAdminUser = this.isAdminIdentifier(uname) || this.isAdminIdentifier(uemail);
             if (isAdminUser) {
                 const localPrimary = localUsers.find(u => u.isPrimary);
                 if (localPrimary && localPrimary.passwordHash) {
@@ -205,8 +213,8 @@ const Auth = {
                 map.set(primaryId, {
                     id: primaryId,
                     name: cu.name || 'Fabio Sandrini',
-                    username: uname || 'fabio.sandrini',
-                    email: uemail || 'fabio.sandrini@tecnosistem.com',
+                    username: uname || 'bubibs',
+                    email: uemail || 'bubibs@gmail.com',
                     phone: cu.phone || '',
                     passwordHash: cloudHash,
                     isPrimary: true,
