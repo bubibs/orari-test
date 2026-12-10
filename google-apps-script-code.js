@@ -7,6 +7,36 @@ const SHEET_USERS = "Users";
 const SHEET_RESET_REQUESTS = "ResetRequests";
 const SHEET_PUSH = "PushSubscriptions";
 
+// --- IMPOSTAZIONI STIPENDIO PER UTENTE (v2.3) ---
+// Colonne del foglio Settings: l'ordine esistente nel foglio (month ...
+// userEmail) + le nuove colonne in coda. Ogni riga appartiene a un utente
+// (colonna userId). Le righe storiche senza userId appartengono
+// all'utente primario (Fabio): sono le sue e restano sue.
+// Campi numerici letti dal foglio: gli altri (comune, scaglioni,
+// hasDependentSpouse, reminderReport18) passano come sono.
+var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18'];
+var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno'];
+
+// Id dell'utente primario (colonna isPrimary nel foglio Users), o ''
+// se non trovato. Serve ad attribuire le righe storiche senza userId.
+function getPrimaryUserId(ss) {
+  try {
+    const sheet = ss.getSheetByName(SHEET_USERS);
+    if (!sheet) return '';
+    const data = sheet.getDataRange().getValues();
+    if (!data || data.length < 2) return '';
+    const headers = data[0];
+    const idIdx = headers.indexOf('id');
+    const primIdx = headers.indexOf('isPrimary');
+    if (idIdx < 0 || primIdx < 0) return '';
+    for (let i = 1; i < data.length; i++) {
+      const v = data[i][primIdx];
+      if (v === true || v === 1 || String(v).toLowerCase() === 'true') return String(data[i][idIdx]);
+    }
+  } catch (e) { /* ignora: nessun primario trovato */ }
+  return '';
+}
+
 // --- DO POST ---
 function doPost(e) {
   // Check if e exists
@@ -43,6 +73,7 @@ function doGet(e) {
   const action = e.parameter.action;
   if (action === 'ping') return ContentService.createTextOutput("pong");
   if (action === 'getData') return getData(e.parameter);
+  if (action === 'getUsers') return getUsers(e.parameter);
   if (action === 'getResetRequests') return getResetRequests(e.parameter);
   if (action === 'getPushSubscriptions') return getPushSubscriptions(e.parameter);
   if (action === 'translate') return translateAction(e.parameter);
@@ -148,66 +179,66 @@ function getData(params) {
     }
   }
 
-  // 3. Settings (Month Specific)
+  // 3. Settings (Month Specific, PER UTENTE — v2.3)
+  // La risposta contiene SOLO le impostazioni dell'utente che richiede
+  // (mappa piatta mese -> valori) + il flag settingsPerUser:true, che il
+  // client usa per decidere se caricare le impostazioni sul cloud.
+  // Le righe storiche senza userId appartengono all'utente primario.
+  // L'ultima riga vince per ogni mese (stesso criterio di prima).
+  const primaryUserId = getPrimaryUserId(ss);
+  const requesterId = String(userId || '').trim();
+  const requesterEmail = String(userEmail || '').trim().toLowerCase();
+  const requesterIsPrimary = isPrimary || (primaryUserId !== '' && requesterId === primaryUserId);
+  // Proprietario delle righe da restituire:
+  // - richiedente con id: lui (righe con il suo userId; righe storiche
+  //   senza userId SOLO se e' il primario);
+  // - chiamata anonima (es. login, senza userId): il primario (storico).
+  const ownerId = requesterId || primaryUserId;
+  const ownerIsPrimary = !requesterId || requesterIsPrimary;
+
   const sheetSettings = getOrCreateSheet(ss, SHEET_SETTINGS);
   const settingsRange = sheetSettings.getDataRange();
   const valuesSettings = settingsRange.getValues();
   const displaySettings = settingsRange.getDisplayValues();
-  
+
   let settingsMap = {};
   if (valuesSettings && valuesSettings.length > 1) {
     const headersSettings = valuesSettings.shift();
     displaySettings.shift();
-    
-    if (headersSettings && headersSettings.length > 0) {
-        const numericFields = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
 
+    if (headersSettings && headersSettings.length > 0) {
         valuesSettings.forEach((row, rowIndex) => {
             let s = {};
             headersSettings.forEach((h, i) => s[h] = row[i]);
-            
-            if (s.month) {
-               Object.keys(s).forEach(k => {
-                   if (numericFields.includes(k)) {
-                       let dVal = displaySettings[rowIndex][headersSettings.indexOf(k)];
-                       let n = parseFloat(dVal.replace(/[^-0-9,.]/g, '').replace(',', '.'));
-                       s[k] = isNaN(n) ? (parseFloat(s[k]) || 0) : n;
-                   }
-               });
-               settingsMap[s.month] = s;
+
+            if (!s.month) return;
+            const rowUserId = String(s.userId || '').trim();
+            const rowEmail = String(s.userEmail || '').trim().toLowerCase();
+            let mine = false;
+            if (rowUserId) {
+              mine = (ownerId !== '' && rowUserId === ownerId) ||
+                     (ownerId === '' && requesterEmail !== '' && rowEmail === requesterEmail);
+            } else {
+              mine = ownerIsPrimary; // riga storica senza utente = del primario
             }
+            if (!mine) return;
+
+            Object.keys(s).forEach(k => {
+                if (SETTINGS_NUMERIC.indexOf(k) !== -1) {
+                    const dVal = String(displaySettings[rowIndex][headersSettings.indexOf(k)] || '');
+                    const n = parseFloat(dVal.replace(/[^-0-9,.]/g, '').replace(',', '.'));
+                    s[k] = isNaN(n) ? (parseFloat(s[k]) || 0) : n;
+                }
+            });
+            settingsMap[s.month] = s;
         });
     }
   }
 
-  // AUTO-INJECT DEFAULTS IF MISSING
-  if (!settingsMap['default']) {
-      const defaultSettings = {
-          month: 'default',
-          baseSalary: 3480.76,
-          hourlyRate: 17.23,
-          allowanceReturn: 30.00,
-          allowanceOvernight: 60.00,
-          allowanceForeign: 105.00,
-          taxRate: 27
-      };
-      
-      const sheet = getOrCreateSheet(ss, SHEET_SETTINGS);
-      const headers = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
-      ensureHeaders(sheet, headers);
-      
-      const row = [
-          defaultSettings.month,
-          defaultSettings.baseSalary,
-          defaultSettings.hourlyRate,
-          defaultSettings.allowanceReturn,
-          defaultSettings.allowanceOvernight,
-          defaultSettings.allowanceForeign,
-          defaultSettings.taxRate
-      ];
-      sheet.appendRow(row);
-      settingsMap['default'] = defaultSettings;
-  }
+  // NIENTE auto-inject con scrittura sul foglio: in modalita' per-utente
+  // una riga 'default' condivisa senza userId diventerebbe ambigua
+  // (a chi appartiene?). Se l'utente non ha impostazioni, la mappa resta
+  // vuota e il client usa i suoi default locali.
 
   // 4. Users
   const sheetUsers = getOrCreateSheet(ss, SHEET_USERS);
@@ -229,25 +260,74 @@ function getData(params) {
     reports: reports,
     contacts: contacts,
     settings: settingsMap,
+    settingsPerUser: true,
     users: users,
     quote: quote
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
 function getDailyQuote() {
+    // Cache (1 h, chiave con la data): la citazione cambia una volta al
+    // giorno, ma getData la richiede a ogni chiamata e ogni volta costa
+    // un fetch esterno + una traduzione. Se la cache non e' disponibile
+    // si prosegue con il fetch come prima; a mezzanotte la chiave cambia
+    // e la cache del giorno prima non viene piu' letta.
+    let quote = null;
+    let fromLive = false;
+    try {
+        const cache = CacheService.getScriptCache();
+        const todayKey = 'dailyQuote_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+        const cached = cache.get(todayKey);
+        if (cached) return JSON.parse(cached);
+    } catch (e) { /* cache non disponibile: fetch come prima */ }
     try {
         const res = UrlFetchApp.fetch("https://zenquotes.io/api/today");
         const data = JSON.parse(res.getContentText());
-        
         if (data && data.length > 0) {
-            const quote = data[0];
-            const itText = LanguageApp.translate(quote.q, 'en', 'it');
-            return { text: itText, author: quote.a };
+            const itText = LanguageApp.translate(data[0].q, 'en', 'it');
+            quote = { text: itText, author: data[0].a };
+            fromLive = true;
         }
     } catch (e) {
-        return { text: "L'unico modo per fare un ottimo lavoro è amare quello che fai.", author: "Steve Jobs" };
+        quote = { text: "L'unico modo per fare un ottimo lavoro è amare quello che fai.", author: "Steve Jobs" };
     }
-    return { text: "Tutto sembra impossibile finché non viene fatto.", author: "Nelson Mandela" };
+    if (!quote) quote = { text: "Tutto sembra impossibile finché non viene fatto.", author: "Nelson Mandela" };
+    // In cache solo la citazione live (mai i fallback): se il servizio
+    // esterno e' giu', il fallback resta quello del momento e al
+    // prossimo getData si ritenta il fetch.
+    if (fromLive) {
+        try {
+            const cache = CacheService.getScriptCache();
+            const todayKey = 'dailyQuote_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+            cache.put(todayKey, JSON.stringify(quote), 3600);
+        } catch (e) { /* cache non disponibile: nessun effetto */ }
+    }
+    return quote;
+}
+
+// --- Lettura leggera dei soli utenti (login/admin) ---
+// getData intero (255 report + contatti + impostazioni + citazione)
+// impiega ~8 s a caldo: per il login serve solo la tab Users.
+// Legge la sola tab Users: atteso ~2-2,5 s a caldo (costo base
+// di Apps Script, come getResetRequests). Stesso formato utenti
+// di getData, cosi' il client non cambia parsing.
+function getUsers(params) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheetUsers = getOrCreateSheet(ss, SHEET_USERS);
+  const dataUsers = sheetUsers.getDataRange().getValues();
+  let users = [];
+  if (dataUsers && dataUsers.length > 1) {
+    const headersUsers = dataUsers.shift();
+    users = dataUsers.map(row => {
+      let u = {};
+      headersUsers.forEach((h, i) => u[h] = row[i]);
+      return u;
+    });
+  }
+  return ContentService.createTextOutput(JSON.stringify({
+    success: true,
+    users: users
+  })).setMimeType(ContentService.MimeType.JSON);
 }
 
 // Traduzione di un testo con LanguageApp (usata dall'app per tradurre in
@@ -403,35 +483,93 @@ function deleteContact(params) {
 function saveSettings(params) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = getOrCreateSheet(ss, SHEET_SETTINGS);
-    
-    const headers = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate'];
-    ensureHeaders(sheet, headers);
-    
-    const data = sheet.getDataRange().getValues();
-    let rowIndex = data.findIndex(r => r[0] == params.month);
-    
+    ensureHeaders(sheet, SETTINGS_HEADERS);
+
+    // Chi sta salvando (API._post inietta userId/userEmail/isPrimary).
+    // Senza userId (client vecchi) ci si comporta come il primario (storico).
+    const primaryUserId = getPrimaryUserId(ss);
+    const callerId = String(params.userId || '').trim();
+    const callerEmail = String(params.userEmail || '').trim().toLowerCase();
+    const callerIsPrimary = params.isPrimary === true || params.isPrimary === 'true' || params.isPrimary === 1 ||
+      (primaryUserId !== '' && callerId === primaryUserId) || callerId === '';
+    const ownerId = callerId || primaryUserId;
+    const ownerEmail = callerEmail || '';
+
+    const month = String(params.month || '').trim();
+    if (!month) {
+        return ContentService.createTextOutput(JSON.stringify({success:false, error:'Mese mancante'})).setMimeType(ContentService.MimeType.JSON);
+    }
+
     const parseNum = (v) => {
         if (v === undefined || v === null || v === '') return 0;
         let n = parseFloat(String(v).replace(',', '.'));
         return isNaN(n) ? 0 : n;
     };
+    const parseBool = (v) => (v === true || v === 'true' || v === 1 || v === '1');
+    // Valore da scrivere solo se il parametro e' presente; altrimenti
+    // resta quello della riga esistente (undefined = non toccare).
+    const upd = {};
+    if (params.baseSalary !== undefined) upd.baseSalary = parseNum(params.baseSalary);
+    if (params.hourlyRate !== undefined) upd.hourlyRate = parseNum(params.hourlyRate);
+    if (params.allowanceReturn !== undefined) upd.allowanceReturn = parseNum(params.allowanceReturn);
+    if (params.allowanceOvernight !== undefined) upd.allowanceOvernight = parseNum(params.allowanceOvernight);
+    if (params.allowanceForeign !== undefined) upd.allowanceForeign = parseNum(params.allowanceForeign);
+    if (params.taxRate !== undefined) upd.taxRate = parseNum(params.taxRate);
+    if (params.comune !== undefined && params.comune !== null) upd.comune = String(params.comune).trim().toUpperCase();
+    if (params.addComunaleAliquota !== undefined) upd.addComunaleAliquota = parseNum(params.addComunaleAliquota);
+    if (params.addComunaleEsenzione !== undefined) upd.addComunaleEsenzione = parseNum(params.addComunaleEsenzione);
+    if (params.addComunaleAnno !== undefined) upd.addComunaleAnno = parseNum(params.addComunaleAnno);
+    if (params.addComunaleScaglioni !== undefined && params.addComunaleScaglioni !== null) upd.addComunaleScaglioni = String(params.addComunaleScaglioni);
+    if (params.hasDependentSpouse !== undefined) upd.hasDependentSpouse = parseBool(params.hasDependentSpouse);
+    if (params.reminderReport18 !== undefined) upd.reminderReport18 = parseBool(params.reminderReport18);
 
-    const row = [
-        params.month,
-        parseNum(params.baseSalary),
-        parseNum(params.hourlyRate),
-        parseNum(params.allowanceReturn),
-        parseNum(params.allowanceOvernight),
-        parseNum(params.allowanceForeign),
-        parseNum(params.taxRate)
-    ];
+    const data = sheet.getDataRange().getValues();
+    const headers = data.length > 0 ? data[0] : SETTINGS_HEADERS;
+    const colIdx = {};
+    headers.forEach((h, i) => colIdx[h] = i);
+    const monthIdx = colIdx['month'];
+    const userIdIdx = colIdx['userId'];
 
-    if (rowIndex > -1) {
-        sheet.getRange(rowIndex + 1, 1, 1, row.length).setValues([row]);
-    } else {
-        sheet.appendRow(row);
+    // Riga da aggiornare: l'ULTIMA dello stesso mese che appartiene al
+    // chiamante (l'ultima vince anche in lettura, quindi l'aggiornamento
+    // resta visibile). Un utente NON primario non puo' MAI prendere una
+    // riga storica senza userId (appartiene al primario): per lui vale
+    // solo userId uguale, altrimenti si aggiunge una riga nuova e le
+    // righe degli altri restano intatte.
+    let targetRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][monthIdx]) !== month) continue;
+      const rowUserId = String(data[i][userIdIdx] || '').trim();
+      if (ownerId !== '' && rowUserId === ownerId) targetRow = i;
+      else if (!rowUserId && callerIsPrimary) targetRow = i;
     }
-    
+
+    let row;
+    const isNew = targetRow === -1;
+    if (isNew) {
+      row = headers.map(() => '');
+      // Default per una riga nuova: numeri a 0, testi vuoti, spunte spente.
+      SETTINGS_NUMERIC.forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = 0; });
+      ['comune', 'addComunaleScaglioni'].forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = ''; });
+      ['hasDependentSpouse', 'reminderReport18'].forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = false; });
+    } else {
+      row = data[targetRow].slice();
+    }
+    while (row.length < headers.length) row.push('');
+    row[monthIdx] = month;
+    Object.keys(upd).forEach(k => {
+      if (colIdx[k] !== undefined) row[colIdx[k]] = upd[k];
+    });
+    // La riga e' di proprieta' di chi salva (rivendica anche le storiche).
+    if (userIdIdx !== undefined) row[userIdIdx] = ownerId;
+    if (colIdx['userEmail'] !== undefined) row[colIdx['userEmail']] = ownerEmail;
+
+    if (isNew) {
+      sheet.appendRow(row);
+    } else {
+      sheet.getRange(targetRow + 1, 1, 1, row.length).setValues([row]);
+    }
+
     return ContentService.createTextOutput(JSON.stringify({success:true})).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -556,7 +694,7 @@ function getResetRequests(params) {
     requests = data.map(row => {
       let r = {};
       headers.forEach((h, i) => r[h] = row[i]);
-      return r;
+      return normalizeResetRequest(r);
     });
   }
 
@@ -566,6 +704,63 @@ function getResetRequests(params) {
   }
 
   return ContentService.createTextOutput(JSON.stringify({success:true, requests: requests})).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Normalizza una richiesta reset in modo che il pannello admin riceva
+// sempre gli stessi campi, qualunque sia lo schema della riga nel foglio:
+// - righe nuove (11 colonne): requestedAt/createdAt/status già presenti;
+// - righe vecchie (schema a 6 colonne con campo `date`): `date` diventa requestedAt;
+// - righe disallineate (es. timestamp ISO finito sotto `username` e "done"
+//   sotto `code`): il timestamp viene recuperato come data e `code`
+//   viene usato come stato. Non modifica il formato delle righe già allineate.
+function normalizeResetRequest(r) {
+  r = r || {};
+
+  // Se `username` contiene in realtà un timestamp ISO (riga disallineata),
+  // è la data della richiesta, non uno username: recuperala e svuotalo
+  // così il pannello non la mostra come email/username.
+  if (isValidIsoDate(r.username)) {
+    if (!r.date) r.date = r.username;
+    r.username = '';
+  }
+
+  var requestedAt = firstValidIsoDate([r.requestedAt, r.createdAt, r.date]);
+  var createdAt = firstValidIsoDate([r.createdAt, r.requestedAt, r.date]);
+
+  r.requestedAt = requestedAt || '';
+  r.createdAt = createdAt || '';
+  // Alias per compatibilità con client vecchi che leggono `date`.
+  r.date = requestedAt || '';
+
+  var status = String(r.status || '').trim().toLowerCase();
+  if (!status) {
+    var code = String(r.code || '').trim().toLowerCase();
+    if (code === 'done' || code === 'pending') status = code;
+  }
+  r.status = status;
+
+  return r;
+}
+
+// true se value è una stringa (o Date) che rappresenta una data ISO valida.
+function isValidIsoDate(value) {
+  if (value === null || value === undefined || value === '') return false;
+  if (value instanceof Date) return !isNaN(value.getTime());
+  if (typeof value !== 'string') return false;
+  var d = new Date(value);
+  return !isNaN(d.getTime());
+}
+
+// Restituisce il primo valore della lista che è una data ISO valida,
+// normalizzato in formato ISO string; '' se nessuno è valido.
+function firstValidIsoDate(values) {
+  for (var i = 0; i < values.length; i++) {
+    var v = values[i];
+    if (v === null || v === undefined || v === '') continue;
+    var d = (v instanceof Date) ? v : new Date(v);
+    if (!isNaN(d.getTime())) return d.toISOString();
+  }
+  return '';
 }
 
 function updateResetRequest(params) {
