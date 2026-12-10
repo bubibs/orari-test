@@ -782,6 +782,19 @@ class App {
         if (section) section.innerHTML = await this.buildAdminUserRows();
     }
 
+    // Data della richiesta reset in formato italiano, con fallback sui
+    // campi vecchi (createdAt / date) e controllo di validità: se nessuna
+    // data è valida non mostra mai la scritta "Invalid Date".
+    formatResetRequestDate(req) {
+        const candidates = [req && req.requestedAt, req && req.createdAt, req && req.date];
+        for (const value of candidates) {
+            if (value === null || value === undefined || value === '') continue;
+            const d = new Date(value);
+            if (!isNaN(d.getTime())) return d.toLocaleString('it-IT');
+        }
+        return 'data non disponibile';
+    }
+
     async buildAdminUserRows() {
         const user = Auth.getCurrentUser();
         const otherUsers = Auth.getUsers().filter(u => !u.isPrimary && (!user || u.id !== user.id));
@@ -843,7 +856,7 @@ class App {
                     <div style="text-align:left; flex:1; min-width:0; margin-right:8px;">
                         <div style="font-weight:600; font-size:0.88rem; color:var(--text);">${req.userName}</div>
                         <div style="font-size:0.75rem; color:var(--text-muted);">${req.userEmail || req.username}</div>
-                        <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;">Richiesta: ${new Date(req.requestedAt).toLocaleString('it-IT')}</div>
+                        <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;">Richiesta: ${this.formatResetRequestDate(req)}</div>
                     </div>
                     <div style="display:flex; gap:6px; flex-shrink:0;">
                         <button type="button" class="btn btn-sm" style="padding:4px 8px; font-size:0.7rem; background:#facc15; color:#1a1a1a; width:auto;" onclick="app.generateTempPassword('${req.id}', '${req.userId}', '${req.userName}', '${req.userEmail || ''}', '${req.username || ''}')" title="Genera password temporanea">
@@ -3340,7 +3353,7 @@ class App {
                 <!-- Chips Domande Rapide -->
                 <div class="ai-chips-scroll" style="display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:10px;">
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come recupero i miei dati dal database?')">☁️ Recupero dati Cloud</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l''accesso per altri utenti?')">👥 Altri Utenti & Login</button>
+                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l\'accesso per altri utenti?')">👥 Altri Utenti & Login</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Riepilogo ore questo mese')">📊 Riepilogo ore</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('A quanto ammonta il mio stipendio netto?')">💰 Stima stipendio</button>
                     <button type="button" class="ai-chip" onclick="app.sendAIMessage('Ci sono giorni lavorativi mancanti?')">⚠️ Giorni mancanti</button>

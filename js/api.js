@@ -127,9 +127,17 @@ export const API = {
         let lastError = null;
         for (let i = 0; i < attempts.length; i++) {
             try {
-                const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData', {}, attempts[i]);
+                // Azione leggera getUsers (solo tab Users, ~2 s a caldo
+                // invece di ~8 s del getData intero). Se il backend non
+                // e' ancora aggiornato risponde 'Unknown action' senza
+                // users: ripiego sul getData completo, cosi' il login
+                // non si rompe se i due deploy vanno fuori sincrono.
+                const response = await this._fetchWithTimeout(this.ENDPOINT + '?action=getUsers', {}, attempts[i]);
                 const data = await response.json();
-                return data.users || [];
+                if (Array.isArray(data.users)) return data.users;
+                const fallback = await this._fetchWithTimeout(this.ENDPOINT + '?action=getData', {}, attempts[i]);
+                const full = await fallback.json();
+                return full.users || [];
             } catch (error) {
                 lastError = error;
                 // Il timeout si propaga solo dopo l'ultimo tentativo:
