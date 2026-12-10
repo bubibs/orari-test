@@ -22,7 +22,9 @@ report di oggi. Se il report è già compilato, non arriva niente.
 
 Serve il pezzo server. Niente account a pagamento: bastano il deploy
 di Apps Script (già in attesa) e un Worker Cloudflare gratuito
-(il repo ha già la documentazione Cloudflare in `DEPLOY_CLOUDFLARE.md`).
+(il Worker è già pronto in `worker/push-relay.js` con `worker/wrangler.toml`).
+Nota: `DEPLOY_CLOUDFLARE.md` riguarda invece l'hosting del sito su
+Cloudflare Pages e NON serve per le notifiche push.
 
 ### Passo 1 — Chiavi VAPID (una volta sola, da terminale)
 
@@ -46,7 +48,10 @@ Dopo il deploy, nelle **Proprietà script** impostare:
 Poi eseguire una volta `installReminderTrigger()` dall'editor:
 crea il trigger giornaliero ore 18:00. Senza relay configurato,
 `sendDailyReminders()` resta in "dry run" (scrive nel log chi
-andrebbe avvisato, senza inviare niente).
+andrebbe avvisato, senza inviare niente). Dalla v2.3 il promemoria
+viene inviato solo a chi ha la spunta "Promemoria report ore 18:00"
+attiva (controllo lato server su `reminderReport18`): chi l'ha spenta
+non riceve nulla anche se la sottoscrizione è ancora nel foglio.
 
 ### Passo 3 — Worker Cloudflare (relay push)
 

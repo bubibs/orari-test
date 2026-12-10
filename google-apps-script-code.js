@@ -16,6 +16,11 @@ const SHEET_PUSH = "PushSubscriptions";
 // hasDependentSpouse, reminderReport18) passano come sono.
 var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18'];
 var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno'];
+// Colonne nuove (v2.3): se la cella e' vuota il campo NON viene restituito
+// (cosi' il client mantiene il suo default locale: es. coniuge a carico
+// e promemoria 18:00 per Fabio, che nelle righe storiche non hanno valore).
+// Un valore esplicito false/0 viene invece restituito come tale.
+var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18'];
 
 // Id dell'utente primario (colonna isPrimary nel foglio Users), o ''
 // se non trovato. Serve ad attribuire le righe storiche senza userId.
@@ -209,7 +214,13 @@ function getData(params) {
     if (headersSettings && headersSettings.length > 0) {
         valuesSettings.forEach((row, rowIndex) => {
             let s = {};
-            headersSettings.forEach((h, i) => s[h] = row[i]);
+            headersSettings.forEach((h, i) => {
+              // Campi nuovi (v2.3) con cella vuota: non restituiti, cosi'
+              // il client mantiene il default locale (niente regressioni
+              // sulle righe storiche: es. coniuge/promemoria di Fabio).
+              if (SETTINGS_NEW_FIELDS.indexOf(h) !== -1 && (row[i] === '' || row[i] === null || row[i] === undefined)) return;
+              s[h] = row[i];
+            });
 
             if (!s.month) return;
             const rowUserId = String(s.userId || '').trim();
@@ -861,6 +872,51 @@ function getPushSubscriptions(params) {
 // PUSH_RELAY_SECRET, la lista viene inviata al relay Cloudflare che
 // consegna le notifiche. Altrimenti resta in dry run (solo log).
 
+// Promemoria 18:00 attivo per un utente? Legge l'impostazione
+// reminderReport18 dal foglio Settings con la stessa regola del client:
+// vale il mese esplicito piu' recente <= mese corrente, altrimenti la
+// riga 'default'. Le righe storiche senza userId appartengono al
+// primario. Le celle vuote non contano (valore non impostato): se
+// nessun valore esplicito esiste, vale il default del client (attivo
+// per il primario, spento per gli altri). Serve per NON inviare la push
+// a chi ha spento il promemoria (la sottoscrizione resta nel foglio).
+function isReminderEnabled(ss, userId, primaryUserId, currentMonth) {
+  const uid = String(userId || '');
+  let enabled = null;
+  let defaultEnabled = null;
+  try {
+    const sheet = ss.getSheetByName(SHEET_SETTINGS);
+    if (sheet) {
+      const data = sheet.getDataRange().getValues();
+      if (data && data.length > 1) {
+        const headers = data[0];
+        const mIdx = headers.indexOf('month');
+        const uIdx = headers.indexOf('userId');
+        const rIdx = headers.indexOf('reminderReport18');
+        if (mIdx > -1 && rIdx > -1) {
+          let bestMonth = '';
+          for (let i = 1; i < data.length; i++) {
+            const row = data[i];
+            const rowUserId = (uIdx > -1) ? String(row[uIdx] || '').trim() : '';
+            const mine = (rowUserId !== '') ? (rowUserId === uid) : (uid !== '' && uid === primaryUserId);
+            if (!mine) continue;
+            const month = String(row[mIdx] || '').trim();
+            const val = row[rIdx];
+            if (val === '' || val === null || val === undefined) continue;
+            const b = (val === true || val === 1 || String(val).toLowerCase() === 'true');
+            if (month === 'default') { defaultEnabled = b; continue; }
+            if (!/^\d{4}-\d{2}$/.test(month)) continue;
+            if (month <= currentMonth && month >= bestMonth) { bestMonth = month; enabled = b; }
+          }
+        }
+      }
+    }
+  } catch (e) { /* in caso di errore non si blocca l'invio: vedi sotto */ }
+  if (enabled !== null) return enabled;
+  if (defaultEnabled !== null) return defaultEnabled;
+  return uid !== '' && uid === primaryUserId;
+}
+
 function sendDailyReminders() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
@@ -898,12 +954,24 @@ function sendDailyReminders() {
   }
 
   // Sottoscrizioni degli utenti che devono ancora compilare oggi.
+  // Si avvisa solo chi ha il promemoria 18:00 attivo (impostazione
+  // reminderReport18): chi l'ha spento non riceve nulla.
   const subs = JSON.parse(getPushSubscriptions({}).getContent()).subscriptions || [];
+  const primaryId = getPrimaryUserId(ss);
+  const currentMonth = todayStr.slice(0, 7);
+  const reminderCache = {};
+  const isOn = (sub) => {
+    const key = String(sub.userId || sub.userEmail || '');
+    if (reminderCache[key] === undefined) reminderCache[key] = isReminderEnabled(ss, sub.userId, primaryId, currentMonth);
+    return reminderCache[key];
+  };
   const toNotify = [];
   const seen = {};
+  let skippedDisabled = 0;
   subs.forEach(sub => {
     if (!sub.endpoint || !sub.keys || !sub.keys.p256dh) return;
     if (done[String(sub.userId)] || done[String(sub.userEmail || '').toLowerCase()]) return;
+    if (!isOn(sub)) { skippedDisabled++; return; }
     if (seen[sub.endpoint]) return;
     seen[sub.endpoint] = true;
     toNotify.push({
@@ -922,8 +990,8 @@ function sendDailyReminders() {
   const relayUrl = props.getProperty('PUSH_RELAY_URL') || '';
   const relaySecret = props.getProperty('PUSH_RELAY_SECRET') || '';
   if (!relayUrl || !relaySecret) {
-    Logger.log('PUSH dry run ' + todayStr + ': ' + toNotify.length + ' utente/i da avvisare, relay non configurato (PUSH_RELAY_URL/PUSH_RELAY_SECRET mancanti). Nessuna notifica inviata.');
-    return { success: true, sent: 0, dryRun: true, pending: toNotify.length };
+    Logger.log('PUSH dry run ' + todayStr + ': ' + toNotify.length + ' utente/i da avvisare, ' + skippedDisabled + ' con promemoria spento, relay non configurato (PUSH_RELAY_URL/PUSH_RELAY_SECRET mancanti). Nessuna notifica inviata.');
+    return { success: true, sent: 0, dryRun: true, pending: toNotify.length, skippedDisabled: skippedDisabled };
   }
 
   const resp = UrlFetchApp.fetch(relayUrl, {
@@ -934,7 +1002,7 @@ function sendDailyReminders() {
     muteHttpExceptions: true
   });
   Logger.log('PUSH relay ' + todayStr + ': HTTP ' + resp.getResponseCode() + ' ' + resp.getContentText());
-  return { success: true, sent: toNotify.length, relayStatus: resp.getResponseCode() };
+  return { success: true, sent: toNotify.length, relayStatus: resp.getResponseCode(), skippedDisabled: skippedDisabled };
 }
 
 // Crea (una volta sola) il trigger giornaliero ore 18:00 per

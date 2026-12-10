@@ -1,0 +1,15 @@
+# Worker relay push Orari TS (notifiche ad app chiusa, ore 18:00).
+# Deploy (serve un account Cloudflare, gratis):
+#   cd worker
+#   npx wrangler login
+#   npx wrangler secret put VAPID_PUBLIC_KEY
+#   npx wrangler secret put VAPID_PRIVATE_KEY
+#   npx wrangler secret put VAPID_SUBJECT
+#   npx wrangler secret put RELAY_SECRET
+#   npx wrangler deploy
+# L'URL del Worker (https://orari-ts-push.<account>.workers.dev) va poi
+# nelle Proprieta' script di Apps Script come PUSH_RELAY_URL, con lo
+# stesso PUSH_RELAY_SECRET. Dettagli in NOTIFICHE_PUSH.md.
+name = "orari-ts-push"
+main = "push-relay.js"
+compatibility_date = "2026-12-10"
