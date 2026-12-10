@@ -1,21 +1,22 @@
 {
-  "name": "TECNOSISTEM - The Italian Job",
-  "short_name": "Orari TS",
-  "start_url": "index.html",
-  "display": "standalone",
   "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "display": "standalone",
   "icons": [
     {
-      "src": "img/TS.png",
-      "sizes": "200x200",
+      "src": "img/icon-512.png",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "apple-touch-icon.png",
-      "sizes": "200x200",
-      "type": "image/png"
+      "src": "img/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
     }
-  ]
+  ],
+  "name": "TECNOSISTEM - The Italian Job",
+  "short_name": "Orari TS",
+  "start_url": "index.html",
+  "theme_color": "#0f172a"
 }
