@@ -1,12 +1,12 @@
-const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxSaXufUiBRqRBUHW68erKaomLvzN8Hoxaelby4Dnq4_X3wKPsuS92Ueavor9uOYU6Xiw/exec";
+const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzcDIPBglHHlXuc0oWkpK8s5_fSUIrqNmpsAzci-4TUOLIGFWWp7UTw2t_OOs1a1sdudA/exec";
 
 // Gestione universale dell'icona Cloud (Colori e Animazioni)
 function updateSyncStatus(status) {
     const icon = document.getElementById('sync-icon');
     if (!icon) return;
-    
+
     icon.className = "fas"; // Reset classi
-    
+
     if (status === 'working') {
         icon.classList.add('fa-sync', 'fa-spin');
         icon.style.color = "#FFCC00"; // GIALLO
