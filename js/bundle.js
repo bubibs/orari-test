@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '8d67aa6cf760'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '9d6047c418ff'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -3604,26 +3604,36 @@ ${this.buildDatasetText(dataset)}
 
 
     // === MODULE: QUOTES ===
-// Frase motivazionale del giorno — Quotable (gratis, senza chiave) + traduzione in italiano.
-// https://api.quotable.io
+// Frase filosofica del giorno — mirror community di Quotable + traduzione in italiano.
+// https://api.quotable.kurokeita.dev (spec Swagger: /api/quotes/random,
+// /api/quotes/{id}, /api/tags)
 //
-// Tag legati al lavoro, verificati sui documenti ufficiali dell'API
-// (parametro "tags", pipe = OR). Tag confermati esistenti dalle fonti
-// ufficiali: motivational, success, wisdom. Non si usano tag non
-// verificati (es. "business", "perseverance"): se un tag non esistesse,
-// l'API risponderebbe senza risultati e scatterebbe il fallback sotto.
+// Perche' questo mirror: api.quotable.io e' morto (dominio non risolve piu',
+// verificato dal vivo l'11/12/2026); il mirror ne replica dati e API
+// (2.107 citazioni; tag Wisdom 549 + Philosophy 16) ed e' un progetto MIT
+// di un singolo sviluppatore: usato come primario con ripiego solido
+// (DummyJSON), mai da solo. Tag filosofici, verificati dal vivo sui
+// documenti Swagger del mirror (parametro "tags", pipe = OR; nomi con
+// maiuscola: Wisdom, Philosophy). Lunghezza massima 100 caratteri: frasi
+// corte come quelle del Calendario Filosofico.
 //
 // Regole (richieste da Fabio):
 // - Una frase al giorno: memorizzata in locale con la data, stabile per
 //   tutta la giornata, cambia il giorno dopo.
-// - Niente ripetizioni nell'anno: gli ID gia' mostrati nell'anno corrente
-//   sono tenuti in locale e scartati (max 8 tentativi); se il bacino si
-//   esaurisce, si ricomincia dalla meno recente (fetch per ID).
-// - Frasi in ITALIANO: la frase inglese di Quotable viene tradotta con
-//   servizi online gratuiti (MyMemory, poi Google gtx) e la traduzione
-//   viene memorizzata insieme alla frase del giorno: una frase gia'
-//   tradotta non viene ritradotta. La frase inglese NON viene mai
-//   mostrata all'utente.
+// - SEMPRE NUOVE, mai ripetute: gli ID gia' mostrati sono tenuti in locale
+//   in un elenco PERMANENTE (senza scadenza a fine anno; migrazione una
+//   tantum dai vecchi elenchi annuali, vedi getSeen). Una frase gia'
+//   mostrata non torna finche' il bacino non si esaurisce (mirror ~565
+//   frasi + DummyJSON 1.454 come ripiego); se il bacino si esaurisce, si
+//   ricomincia dalla meno recente.
+// - Frasi in ITALIANO: la frase inglese viene tradotta con servizi online
+//   gratuiti (MyMemory, poi Google gtx) e la traduzione viene memorizzata
+//   insieme alla frase del giorno: una frase gia' tradotta non viene
+//   ritradotta. La frase inglese NON viene mai mostrata all'utente.
+//   Traduzione affidabile: lato server con LanguageApp (azione
+//   ?action=translate del backend Apps Script, verificata funzionante
+//   l'11/12/2026). MyMemory e gtx restano solo tentativi veloci prima del
+//   backend, non l'affidamento.
 // - Se la traduzione fallisce: si mostra la citazione italiana fornita
 //   dal backend cloud (Apps Script: frase del giorno zenquotes tradotta
 //   con LanguageApp, sincronizzata in locale da Store); poi, se esiste,
@@ -3632,42 +3642,48 @@ ${this.buildDatasetText(dataset)}
 // - Se non c'e' proprio nessuna frase disponibile: getDailyQuote()
 //   restituisce null e il chiamante mostra un testo neutro.
 //
-// Limiti onesti dei servizi gratuiti (verificati dal vivo il 9/12/2026):
-// api.quotable.io risponde con "Empty reply from server" e Google gtx
-// restituisce una pagina di blocco; MyMemory risponde ma con la quota
-// gratuita giornaliera per IP spesso esaurita. Per questo le fonti e le
-// traduzioni sono a catena: se Quotable non risponde si passa a
-// DummyJSON e a Type.fit (entrambi raggiungibili e gratuiti), e se
-// MyMemory e Google falliscono si prova la traduzione lato server con
-// LanguageApp (azione ?action=translate del backend Apps Script, attiva
-// dopo il redeploy). Il ripiego generico del cloud NON viene mai
-// memorizzato come frase del giorno: ogni apertura riprova il percorso
-// della frase di lavoro, e se arriva in ritardo aggiorna la frase
-// mostrata con l'evento 'quote-updated'.
+// Catena delle fonti: mirror Quotable (tag Wisdom|Philosophy, max 100) ->
+// DummyJSON (filtro: lunghezza <= 120 + parole di saggezza) -> ripiego
+// cloud ZenQuotes. Quotable originale e Type.fit sono stati rimossi dalla
+// catena (morto il primo, rimaste 5 frasi il secondo). Il ripiego generico
+// del cloud NON viene mai memorizzato come frase del giorno: ogni apertura
+// riprova il percorso della frase filosofica, e se arriva in ritardo
+// aggiorna la frase mostrata con l'evento 'quote-updated'.
 (function () {
     'use strict';
 
-    // Solo tag confermati esistenti e coerenti col mondo del lavoro.
-    var TAGS = 'motivational|success|wisdom';
+    // Solo tag filosofici, confermati esistenti e coerenti col Calendario
+    // Filosofico (nomi con maiuscola, verificati dal vivo su /api/tags).
+    var TAGS = 'Wisdom|Philosophy';
     var MAX_ATTEMPTS = 8;
-    var MAX_LENGTH = 180;
+    var MAX_LENGTH = 100;
+    var MAX_LENGTH_FALLBACK = 120;
+    // Elenco permanente dei visti: oltre il bacino del mirror (~565) +
+    // DummyJSON (1.454), cosi' non si tronca mai prima dell'esaurimento.
+    var MAX_SEEN = 5000;
     var KEY_DAILY = 'test_tecnosistem_quote_daily';
+    // Elenco permanente (senza anno): una frase mostrata non torna mai.
+    var KEY_SEEN = 'test_tecnosistem_quote_seen';
+    // Vecchi elenchi annuali (test_tecnosistem_quote_seen_2026, ...):
+    // migrati una tantum nell'elenco permanente e poi rimossi.
     var KEY_SEEN_PREFIX = 'test_tecnosistem_quote_seen_';
     // Citazione italiana del cloud (Apps Script), salvata in locale da
     // Store.mergeCloudData durante la sincronizzazione (chiave non
     // namespaced per utente: la frase del giorno e' uguale per tutti).
     var KEY_SERVER_QUOTE = 'test_tecnosistem_quote';
-    var API_BASE = 'https://api.quotable.io';
+    var API_BASE = 'https://api.quotable.kurokeita.dev/api';
     var DUMMYJSON_BASE = 'https://dummyjson.com';
-    var TYPEFIT_URL = 'https://type.fit/api/quotes';
-    var TRANSLATE_TIMEOUT_MS = 8000;
+    // MyMemory e gtx sono inaffidabili (quota esaurita / blocco): timeout
+    // corto, cosi' si passa in fretta al server (LanguageApp).
+    var TRANSLATE_TIMEOUT_MS = 5000;
     // Traduzione lato server (Apps Script, LanguageApp): il backend a
     // freddo puo' impiegare anche un minuto, quindi timeout lungo.
     var SERVER_TRANSLATE_TIMEOUT_MS = 75000;
-    // Parole legate al lavoro: servono a preferire, tra le frasi delle
-    // fonti generiche, quelle coerenti col mondo del lavoro.
-    var WORK_WORDS = /work|job|success|goal|effort|dream|future|action|achiev|persever|discipline|ambition|career|learn|grow|challenge|opportunit|leader|team|believe|possible|change|create|build|start|today|morning|labour|labor|business|diligence|practice|progress|purpose|vision|focus|commitment/i;
-    // L'aggiornamento in background (frase di lavoro arrivata dopo il
+    // Parole di saggezza: servono a preferire, tra le frasi delle fonti
+    // generiche (DummyJSON), quelle filosofiche, senza mai scrivere frasi
+    // nel codice.
+    var WISDOM_WORDS = /wisdom|wise|truth|life|live|mind|heart|soul|peace|courage|patient|learn|know|think|change|time|fear|hope|love|character|virtue|happi|freedom|silence|nature|wonder|purpose|meaning|death|dream|future|believe|possible|create|journey|path|light|dark|kind|forgiv|gratitude|humility|strength|faith|destiny|spirit|justice|power|success|fail|effort|grow|choice|risk|laugh|good|evil|beaut|friend|world|imagin/i;
+    // L'aggiornamento in background (frase filosofica arrivata dopo il
     // ripiego) parte al massimo una volta per caricamento pagina.
     var upgradeStarted = false;
 
@@ -3693,37 +3709,101 @@ ${this.buildDatasetText(dataset)}
         } catch (e) { /* storage non disponibile: la frase resta solo in memoria */ }
     }
 
+    // Elenco permanente degli ID gia' mostrati (senza scadenza annuale).
+    // Alla prima lettura dopo l'aggiornamento migra una tantum i vecchi
+    // elenchi annuali (test_tecnosistem_quote_seen_YYYY) e li rimuove.
     function getSeen() {
-        var list = readJSON(KEY_SEEN_PREFIX + new Date().getFullYear());
-        return Array.isArray(list) ? list.filter(function (x) { return typeof x === 'string'; }) : [];
+        var list = readJSON(KEY_SEEN);
+        if (Array.isArray(list)) {
+            return list.filter(function (x) { return typeof x === 'string'; });
+        }
+        var merged = [];
+        try {
+            var keys = [];
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (k && k.indexOf(KEY_SEEN_PREFIX) === 0) keys.push(k);
+            }
+            keys.forEach(function (key) {
+                var old = readJSON(key);
+                if (Array.isArray(old)) {
+                    old.forEach(function (x) {
+                        if (typeof x === 'string' && merged.indexOf(x) === -1) merged.push(x);
+                    });
+                }
+                try { localStorage.removeItem(key); } catch (e) { /* noop */ }
+            });
+        } catch (e) { /* storage non disponibile */ }
+        if (merged.length > 0) writeJSON(KEY_SEEN, merged);
+        return merged;
     }
 
     // Segna un ID come mostrato (in coda = il piu' recente).
     function markSeen(id) {
         var seen = getSeen().filter(function (x) { return x !== id; });
         seen.push(id);
-        if (seen.length > 400) seen = seen.slice(-400);
-        writeJSON(KEY_SEEN_PREFIX + new Date().getFullYear(), seen);
+        if (seen.length > MAX_SEEN) seen = seen.slice(-MAX_SEEN);
+        writeJSON(KEY_SEEN, seen);
     }
 
     function isUsable(data) {
         return !!(data && data._id && data.content);
     }
 
-    async function fetchRandom() {
-        var url = API_BASE + '/random?tags=' + encodeURIComponent(TAGS) +
-            '&maxLength=' + MAX_LENGTH;
-        var res = await fetch(url);
-        if (!res.ok) throw new Error('Quotable HTTP ' + res.status);
-        return await res.json();
+    // Adatta la risposta del mirror alla forma interna
+    // { _id, content, author }.
+    // Il mirror risponde { quote: { id, content, author: { name } } };
+    // forma difensiva: accetta anche la forma piatta dell'originale
+    // Quotable { _id, content, author } e array con limit.
+    function normalizeMirrorQuote(data) {
+        var q = null;
+        if (data && data.quote) q = data.quote;
+        else if (Array.isArray(data) && data.length > 0) q = data[0].quote || data[0];
+        else if (data && data.content) q = data;
+        if (!q || !q.content) return null;
+        var author = '';
+        if (q.author) author = typeof q.author === 'string' ? q.author : (q.author.name || '');
+        var id = q._id || q.id || '';
+        if (!id) return null;
+        return { _id: 'mirror-' + id, content: q.content, author: author };
     }
 
+    async function fetchRandom() {
+        var url = API_BASE + '/quotes/random?tags=' + encodeURIComponent(TAGS) +
+            '&maxLength=' + MAX_LENGTH;
+        var res = await fetch(url);
+        if (!res.ok) throw new Error('Mirror Quotable HTTP ' + res.status);
+        var data = await res.json();
+        return normalizeMirrorQuote(data);
+    }
+
+    // Recupera una frase per ID (percorso di esaurimento del bacino).
+    // Il mirror accetta solo UUID in /quotes/{id} e i suoi ID sono
+    // nanoid: in quel caso la chiamata darebbe 400, quindi si salta e si
+    // lascia che il ripiego DummyJSON copra l'esaurimento. Gli ID
+    // DummyJSON passano dall'endpoint /quotes/{n} di DummyJSON.
     async function fetchById(id) {
         try {
-            var res = await fetch(API_BASE + '/quotes/' + encodeURIComponent(id));
-            if (!res.ok) return null;
-            var data = await res.json();
-            return isUsable(data) ? data : null;
+            if (typeof id !== 'string') return null;
+            var res, data;
+            if (id.indexOf('mirror-') === 0) {
+                var raw = id.slice('mirror-'.length);
+                if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) return null;
+                res = await fetch(API_BASE + '/quotes/' + encodeURIComponent(raw));
+                if (!res.ok) return null;
+                data = await res.json();
+                var q = normalizeMirrorQuote(data);
+                return q && isUsable(q) ? q : null;
+            }
+            if (id.indexOf('dummyjson-') === 0) {
+                res = await fetch(DUMMYJSON_BASE + '/quotes/' + encodeURIComponent(id.slice('dummyjson-'.length)));
+                if (!res.ok) return null;
+                data = await res.json();
+                if (!data || !data.quote) return null;
+                var d = { _id: 'dummyjson-' + data.id, content: data.quote, author: data.author || '' };
+                return isUsable(d) ? d : null;
+            }
+            return null;
         } catch (e) {
             return null;
         }
@@ -3789,8 +3869,9 @@ ${this.buildDatasetText(dataset)}
     }
 
     // Traduzione lato server con LanguageApp (azione ?action=translate del
-    // backend Apps Script, attiva dopo il redeploy). Se il backend vecchio
-    // risponde "Unknown action" o non risponde in tempo, ritorna null.
+    // backend Apps Script). E' la traduzione affidabile (verificata
+    // funzionante l'11/12/2026); se il backend vecchio risponde
+    // "Unknown action" o non risponde in tempo, ritorna null.
     async function translateViaServer(text) {
         try {
             var endpoint = (typeof window !== 'undefined' && window.API && window.API.ENDPOINT) ? window.API.ENDPOINT : null;
@@ -3806,8 +3887,9 @@ ${this.buildDatasetText(dataset)}
         }
     }
 
-    // Catena di traduzione: prima MyMemory, poi Google gtx, poi il server
-    // (LanguageApp, affidabile ma lento a freddo). null se falliscono tutte.
+    // Catena di traduzione: prima MyMemory, poi Google gtx (tentativi
+    // veloci, spesso inaffidabili), poi il server (LanguageApp, affidabile
+    // ma lento a freddo). null se falliscono tutte.
     async function translateToItalian(text) {
         if (!text) return null;
         try {
@@ -3825,13 +3907,14 @@ ${this.buildDatasetText(dataset)}
         }
     }
 
-    // --- Fonti alternative (Quotable a volte non risponde: "Empty reply
-    // from server", verificato dal vivo). Entrambe gratuite, senza chiave,
-    // raggiungibili. Le frasi sono generiche: si preferiscono quelle con
-    // parole legate al lavoro, senza mai scrivere frasi nel codice. ---
+    // --- Fonte di ripiego (mirror non risponde) ---
 
-    function isWorkRelated(text) {
-        return !!(text && WORK_WORDS.test(text));
+    function isWisdomRelated(text) {
+        return !!(text && WISDOM_WORDS.test(text));
+    }
+
+    function isShortEnough(text) {
+        return !!(text && text.trim().length <= MAX_LENGTH_FALLBACK);
     }
 
     // DummyJSON: GET /quotes/random -> { id, quote, author }.
@@ -3847,30 +3930,10 @@ ${this.buildDatasetText(dataset)}
         }
     }
 
-    // Type.fit: GET /api/quotes -> [{ text, author }, ...] (lista intera).
-    // Si sceglie per giorno dell'anno tra quelle legate al lavoro, cosi'
-    // la frase e' stabile in giornata senza dipendere dal caso.
-    async function fetchTypeFitQuote() {
-        try {
-            var res = await fetchWithTimeout(TYPEFIT_URL);
-            if (!res.ok) return null;
-            var list = await res.json();
-            if (!Array.isArray(list) || list.length === 0) return null;
-            var dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0)) / 86400000);
-            var work = list.filter(function (q) { return q && q.text && isWorkRelated(q.text); });
-            var pool = work.length > 0 ? work : list;
-            var pick = pool[dayOfYear % pool.length];
-            if (!pick || !pick.text) return null;
-            return { _id: 'typefit-' + dayOfYear, content: pick.text, author: pick.author || '' };
-        } catch (e) {
-            return null;
-        }
-    }
-
-    // Frase di lavoro online: Quotable (tag di lavoro) e, se non risponde,
-    // DummyJSON (fino a 6 tentativi per trovarne una legata al lavoro) e
-    // Type.fit (scelta del giorno). Restituisce { _id, content, author }.
-    async function fetchWorkQuote(seen) {
+    // Frase filosofica online: mirror (tag Wisdom|Philosophy, max 100) e,
+    // se non risponde, DummyJSON (fino a 6 tentativi per trovarne una corta
+    // e legata alla saggezza). Restituisce { _id, content, author }.
+    async function fetchWisdomQuote(seen) {
         try {
             var q = await fetchFreshQuote(seen);
             if (q) return q;
@@ -3878,22 +3941,20 @@ ${this.buildDatasetText(dataset)}
         for (var i = 0; i < 6; i++) {
             try {
                 var d = await fetchDummyJsonQuote();
-                if (d && isWorkRelated(d.content) && seen.indexOf(d._id) === -1) return d;
-                if (d && i === 5) return d; // all'ultimo tentativo accetta anche generica
+                if (!d) continue;
+                if (seen.indexOf(d._id) !== -1) continue;
+                if (isShortEnough(d.content) && isWisdomRelated(d.content)) return d;
+                if (i === 5 && isShortEnough(d.content)) return d; // all'ultimo tentativo accetta anche generica, purche' corta
             } catch (e) { break; }
         }
-        try {
-            var t = await fetchTypeFitQuote();
-            if (t) return t;
-        } catch (e) { /* nessuna fonte disponibile */ }
         return null;
     }
 
     // Citazione italiana fornita dal backend cloud (Apps Script: frase del
     // giorno zenquotes tradotta con LanguageApp), salvata in locale da
     // Store durante la sincronizzazione. E' italiana e online, ma generica
-    // (non filtrata per lavoro): usata solo come ripiego quando la
-    // traduzione della frase di lavoro fallisce.
+    // (non filtrata per tema): usata solo come ripiego quando la
+    // traduzione della frase filosofica fallisce.
     function getServerQuote() {
         var raw = readJSON(KEY_SERVER_QUOTE);
         if (raw && raw.text && typeof raw.text === 'string' && raw.text.trim()) {
@@ -3902,9 +3963,9 @@ ${this.buildDatasetText(dataset)}
         return null;
     }
 
-    // Pesca una frase nuova (non vista quest'anno). Se dopo MAX_ATTEMPTS
-    // arrivano solo duplicati, il bacino e' esaurito: si ricomincia dalla
-    // meno recente (il primo ID dell'elenco dell'anno).
+    // Pesca una frase nuova (non vista mai, elenco permanente). Se dopo
+    // MAX_ATTEMPTS arrivano solo duplicati, il bacino e' esaurito: si
+    // ricomincia dalla meno recente (il primo ID dell'elenco).
     async function fetchFreshQuote(seen) {
         for (var attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             var data = await fetchRandom();
@@ -3918,7 +3979,7 @@ ${this.buildDatasetText(dataset)}
     }
 
     // Prova in background a sostituire il ripiego generico con una frase
-    // di lavoro tradotta (la traduzione lato server puo' impiegare anche
+    // filosofica tradotta (la traduzione lato server puo' impiegare anche
     // un minuto: non blocca la home). Se riesce, salva la frase del
     // giorno e avvisa l'app con l'evento 'quote-updated'.
     async function upgradeInBackground() {
@@ -3927,7 +3988,7 @@ ${this.buildDatasetText(dataset)}
         try {
             var today = todayStr();
             var seen = getSeen();
-            var fresh = await fetchWorkQuote(seen);
+            var fresh = await fetchWisdomQuote(seen);
             if (!fresh) return;
             var it = await translateToItalian(fresh.content);
             if (!it) return;
@@ -3937,7 +3998,7 @@ ${this.buildDatasetText(dataset)}
                 content: fresh.content,
                 contentIt: it,
                 author: fresh.author || '',
-                source: 'work'
+                source: 'wisdom'
             };
             writeJSON(KEY_DAILY, quote);
             markSeen(fresh._id);
@@ -3951,19 +4012,19 @@ ${this.buildDatasetText(dataset)}
         var today = todayStr();
         var stored = readJSON(KEY_DAILY);
 
-        // Stessa frase per tutta la giornata, ma SOLO se e' una frase di
-        // lavoro tradotta (source 'work'). Il ripiego generico del cloud
-        // NON blocca piu' i tentativi: ogni apertura riprova il percorso
-        // della frase di lavoro (prima era memorizzato come frase del
-        // giorno e restava quello per tutto il giorno, identico alla
-        // vecchia app).
+        // Stessa frase per tutta la giornata, ma SOLO se e' una frase
+        // filosofica tradotta (source 'wisdom'). Il ripiego generico del
+        // cloud NON blocca piu' i tentativi: ogni apertura riprova il
+        // percorso della frase filosofica (prima era memorizzato come
+        // frase del giorno e restava quello per tutto il giorno, identico
+        // alla vecchia app).
         if (stored && stored.date === today && stored.contentIt && stored.source !== 'server') {
             return stored;
         }
 
         var seen = getSeen();
         try {
-            var fresh = await fetchWorkQuote(seen);
+            var fresh = await fetchWisdomQuote(seen);
             if (fresh) {
                 // Traduci in italiano: la frase inglese non viene mai mostrata.
                 var it = await translateToItalian(fresh.content);
@@ -3974,7 +4035,7 @@ ${this.buildDatasetText(dataset)}
                         content: fresh.content,
                         contentIt: it,
                         author: fresh.author || '',
-                        source: 'work'
+                        source: 'wisdom'
                     };
                     writeJSON(KEY_DAILY, quote);
                     markSeen(fresh._id);
@@ -3988,8 +4049,8 @@ ${this.buildDatasetText(dataset)}
 
         // Ripiego 1: citazione italiana del cloud (se presente). NON viene
         // memorizzata come frase di oggi: resta solo mostrata, e intanto
-        // parte in background il tentativo di sostituirla con una frase di
-        // lavoro tradotta (anche via server, che e' lento a freddo).
+        // parte in background il tentativo di sostituirla con una frase
+        // filosofica tradotta (anche via server, che e' lento a freddo).
         var server = getServerQuote();
         if (server) {
             upgradeInBackground();
@@ -4023,8 +4084,12 @@ ${this.buildDatasetText(dataset)}
             getSeen: getSeen,
             markSeen: markSeen,
             fetchFreshQuote: fetchFreshQuote,
-            fetchWorkQuote: fetchWorkQuote,
-            isWorkRelated: isWorkRelated,
+            fetchWisdomQuote: fetchWisdomQuote,
+            fetchWorkQuote: fetchWisdomQuote,
+            isWisdomRelated: isWisdomRelated,
+            isWorkRelated: isWisdomRelated,
+            isShortEnough: isShortEnough,
+            normalizeMirrorQuote: normalizeMirrorQuote,
             translateToItalian: translateToItalian,
             translateViaServer: translateViaServer,
             getServerQuote: getServerQuote
@@ -5868,8 +5933,9 @@ class App {
             </div>`;
         }
 
-        // 4. Quote: la frase del giorno arriva da QuoteService (Quotable,
-        // tag legati al lavoro, una al giorno, senza ripetizioni nell'anno).
+        // 4. Quote: la frase del giorno arriva da QuoteService (mirror
+        // Quotable, tag Wisdom|Philosophy, frasi corte, una al giorno,
+        // mai ripetute).
         // Stessa posizione e stesso stile di prima; solo la sorgente cambia.
         const lastSync = Store.formatLastSync();
 
@@ -6054,12 +6120,13 @@ class App {
     }
 
     // --- Components logic ---
-    // Frase del giorno: QuoteService (Quotable, tag legati al lavoro),
-    // tradotta in italiano (MyMemory, poi Google gtx; ripiego: citazione
-    // italiana del cloud). Una frase al giorno, senza ripetizioni
-    // nell'anno; se offline resta la frase del giorno precedente; se non
-    // ce n'e' nessuna, testo neutro. La frase inglese non viene mai
-    // mostrata: si usa solo contentIt.
+    // Frase del giorno: QuoteService (mirror Quotable, tag
+    // Wisdom|Philosophy, frasi corte filosofiche), tradotta in italiano
+    // (MyMemory, poi Google gtx, poi server LanguageApp; ripiego:
+    // citazione italiana del cloud). Una frase al giorno, mai ripetuta;
+    // se offline resta la frase del giorno precedente; se non ce n'e'
+    // nessuna, testo neutro. La frase inglese non viene mai mostrata: si
+    // usa solo contentIt.
     async loadQuote() {
         const el = document.getElementById('daily-quote');
         const authorEl = document.getElementById('quote-author');

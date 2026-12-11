@@ -1237,8 +1237,9 @@ class App {
             </div>`;
         }
 
-        // 4. Quote: la frase del giorno arriva da QuoteService (Quotable,
-        // tag legati al lavoro, una al giorno, senza ripetizioni nell'anno).
+        // 4. Quote: la frase del giorno arriva da QuoteService (mirror
+        // Quotable, tag Wisdom|Philosophy, frasi corte, una al giorno,
+        // mai ripetute).
         // Stessa posizione e stesso stile di prima; solo la sorgente cambia.
         const lastSync = Store.formatLastSync();
 
@@ -1423,12 +1424,13 @@ class App {
     }
 
     // --- Components logic ---
-    // Frase del giorno: QuoteService (Quotable, tag legati al lavoro),
-    // tradotta in italiano (MyMemory, poi Google gtx; ripiego: citazione
-    // italiana del cloud). Una frase al giorno, senza ripetizioni
-    // nell'anno; se offline resta la frase del giorno precedente; se non
-    // ce n'e' nessuna, testo neutro. La frase inglese non viene mai
-    // mostrata: si usa solo contentIt.
+    // Frase del giorno: QuoteService (mirror Quotable, tag
+    // Wisdom|Philosophy, frasi corte filosofiche), tradotta in italiano
+    // (MyMemory, poi Google gtx, poi server LanguageApp; ripiego:
+    // citazione italiana del cloud). Una frase al giorno, mai ripetuta;
+    // se offline resta la frase del giorno precedente; se non ce n'e'
+    // nessuna, testo neutro. La frase inglese non viene mai mostrata: si
+    // usa solo contentIt.
     async loadQuote() {
         const el = document.getElementById('daily-quote');
         const authorEl = document.getElementById('quote-author');
