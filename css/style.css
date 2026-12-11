@@ -1508,6 +1508,24 @@ html, body {
     line-height: 0.9;
 }
 
+.view-home .logo-area {
+    /* Titolo allineato alle icone (11 dic 2026, richiesta Fabio):
+       il blocco logo (titolo + sottotitolo) e' centrato nella riga, ma il
+       titolo e' la riga superiore e stava ~10px sopra il centro delle
+       icone (AI, meteo, cloud, badge). Abbassato di 10px con top (la
+       matematica del centramento flex dimezzerebbe i margini): lo
+       stacco titolo-sottotitolo resta quello approvato. Solo home. */
+    position: relative;
+    top: 10px;
+}
+
+.view-home .header-sync-row {
+    /* Il blocco logo abbassato avvicina il sottotitolo alla riga
+       "Ultimo aggiornamento": 8px di respiro in piu' per non farli
+       toccare. Solo home. */
+    margin-top: 8px;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .view-home .logo-area h1 {
         animation: none;
