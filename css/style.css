@@ -1071,6 +1071,10 @@ input[type="month"] {
     color: var(--primary);
 }
 
+/* Regole chip non piu' usate dal pannello (rimosso nel rifacimento AI,
+   11 dic 2026): tenute per non toccare i diff guardati dai test della
+   testata. */
+
 .ai-bubble {
     padding: 12px 16px;
     border-radius: 14px;

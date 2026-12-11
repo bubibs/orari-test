@@ -1,4 +1,15 @@
-// --- Assistente AI Intelligente per Orari TS ---
+// --- Assistente AI per Orari TS (rifatta da zero, 11 dic 2026) ---
+// Precisione prima di tutto.
+// - Le domande sui dati sono calcolate in modo DETERMINISTICO dai report
+//   DELL'UTENTE LOGGATO: niente parole chiave a indovinare, niente somme
+//   inventate. Ogni risposta mostra il calcolo (giorni contati + somma).
+// - Il dataset contiene SOLO i report dell'utente che usa l'app, filtrati
+//   per user id (mai per email, campo ambiguo). Anche l'admin vede solo i
+//   propri report. Senza utente loggato il dataset e' vuoto.
+// - Gemini riceve gli stessi dati completi (tutte le righe, non solo i
+//   totali del mese) con un prompt rigoroso: risponde solo dai dati.
+// - Pannello minimale: titolo, input, invio, risposte. Niente chip,
+//   niente descrizione lunga all'apertura.
 
 export const AI = {
     // Cronologia conversazione (ultimi 10 messaggi)
@@ -28,138 +39,38 @@ export const AI = {
         }
     },
 
-    // Motore Principale di Elaborazione Richieste
-    async ask(query, store, auth) {
-        const q = (query || '').trim().toLowerCase();
-        if (!q) {
-            return {
-                text: "Ciao! Sono il tuo assistente AI Tecnosistem. Chiedimi un riepilogo delle tue ore, come recuperare i dati sul cloud, la stima dello stipendio o di compilare un report!",
-                source: 'locale'
-            };
-        }
+    // ---------- Utilita' ----------
 
-        const apiKey = this.getApiKey();
-        const currentUser = auth ? auth.getCurrentUser() : null;
-        const reports = store ? store.getReports() : [];
-        const currentMonth = new Date().toISOString().slice(0, 7);
-        const settings = store ? store.getSettings(currentMonth) : {};
-
-        // Se l'utente ha inserito una chiave Gemini API, prova la chiamata Generativa con contesto
-        if (apiKey) {
-            if (!apiKey.startsWith('AIza')) {
-                // Chiave presente ma in formato non valido: errore VISIBILE,
-                // poi risposta locale (mai un fallback silenzioso).
-                const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
-                this.addToHistory('user', query);
-                if (localResult && localResult.text) {
-                    this.addToHistory('model', localResult.text);
-                }
-                if (localResult) {
-                    localResult.source = 'locale';
-                    localResult.geminiError = 'Chiave Gemini non valida: deve iniziare con "AIza". Controlla la chiave in "Configura API Gemini".';
-                }
-                return localResult;
-            }
-            try {
-                this.addToHistory('user', query);
-                const result = await this.callGemini(query, apiKey, { reports, settings, currentUser, currentMonth });
-                if (result && result.text) {
-                    this.addToHistory('model', result.text);
-                }
-                if (result) result.source = 'gemini';
-                return result;
-            } catch (err) {
-                console.warn("Gemini non disponibile, uso il motore locale:", err);
-                if (this.conversationHistory.length > 0 && this.conversationHistory[this.conversationHistory.length - 1].role === 'user') {
-                    this.conversationHistory.pop();
-                }
-                // Errore VISIBILE invece di ricadere in silenzio: la risposta
-                // locale arriva comunque, ma l'utente vede che Gemini non ha
-                // risposto e perché.
-                const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
-                this.addToHistory('user', query);
-                if (localResult && localResult.text) {
-                    this.addToHistory('model', localResult.text);
-                }
-                if (localResult) {
-                    localResult.source = 'locale';
-                    localResult.geminiError = 'Gemini non ha risposto (' + this.geminiFailureReason(err) + '). Qui sotto la risposta calcolata dal telefono con le tue ore.';
-                }
-                return localResult;
-            }
-        }
-
-        // --- MOTORE AI LOCALE CONTESTUALE (Funziona ovunque, 100% gratuito e offline) ---
-        const localResult = this.processLocalIntent(q, reports, settings, currentMonth, currentUser);
-        this.addToHistory('user', query);
-        if (localResult && localResult.text) {
-            this.addToHistory('model', localResult.text);
-        }
-        if (localResult) localResult.source = 'locale';
-        return localResult;
+    _num(v) {
+        const n = parseFloat(v);
+        return isNaN(n) ? 0 : n;
     },
 
-    // Estrazione del mese target dalla richiesta in linguaggio naturale (es. "ore lavorate ad ottobre")
-    extractMonthFromQuery(q, fallbackMonth) {
-        if (!q) return fallbackMonth || new Date().toISOString().slice(0, 7);
-        const lower = q.toLowerCase();
+    // 'YYYY-MM-DD' -> 'DD-MM-YYYY'
+    _fmtDateIT(iso) {
+        if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+        return iso.split('-').reverse().join('-');
+    },
 
-        // Dizionario mesi italiani
-        const monthsMap = {
-            'gennaio': '01', 'gen': '01',
-            'febbraio': '02', 'feb': '02',
-            'marzo': '03', 'mar': '03',
-            'aprile': '04', 'apr': '04',
-            'maggio': '05', 'mag': '05',
-            'giugno': '06', 'giu': '06',
-            'luglio': '07', 'lug': '07',
-            'agosto': '08', 'ago': '08',
-            'settembre': '09', 'set': '09',
-            'ottobre': '10', 'ott': '10',
-            'novembre': '11', 'nov': '11',
-            'dicembre': '12', 'dic': '12'
-        };
+    // Ore con 1 decimale, come nel resto dell'app.
+    _fmtHours(h) {
+        return (Math.round(h * 10) / 10).toFixed(1);
+    },
 
-        const now = new Date();
-        const currentYear = fallbackMonth ? fallbackMonth.split('-')[0] : String(now.getFullYear());
-        const currentMonthNum = fallbackMonth ? parseInt(fallbackMonth.split('-')[1], 10) : (now.getMonth() + 1);
-
-        // Controllo anno esplicito a 4 cifre nel testo (es. 2024, 2025, 2026, 2027)
-        const yearMatch = lower.match(/\b(202\d)\b/);
-        const targetYear = yearMatch ? yearMatch[1] : currentYear;
-
-        // Gestione "mese scorso" / "scorso mese" / "mese passato"
-        if (lower.includes('mese scorso') || lower.includes('scorso mese') || lower.includes('mese passato')) {
-            let y = parseInt(targetYear, 10);
-            let m = currentMonthNum - 1;
-            if (m < 1) {
-                m = 12;
-                y--;
-            }
-            return `${y}-${String(m).padStart(2, '0')}`;
+    // Data odierna 'YYYY-MM-DD' (ora locale, mai la trappola UTC di
+    // new Date('yyyy-MM-dd')). Accetta un override per i test.
+    _todayStr(todayOverride) {
+        const d = todayOverride ? new Date(todayOverride) : new Date();
+        if (isNaN(d.getTime())) {
+            const n = new Date();
+            return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
         }
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    },
 
-        // Gestione "questo mese" / "mese corrente"
-        if (lower.includes('questo mese') || lower.includes('mese corrente') || lower.includes('in corso')) {
-            return fallbackMonth;
-        }
-
-        // Cerca il nome del mese nel testo
-        for (const [name, num] of Object.entries(monthsMap)) {
-            const regex = new RegExp(`\\b${name}\\b`, 'i');
-            if (regex.test(lower)) {
-                return `${targetYear}-${num}`;
-            }
-        }
-
-        // Controllo formati YYYY-MM o MM/YYYY numerici
-        const isoMatch = lower.match(/\b(202\d)[-/](0[1-9]|1[0-2])\b/);
-        if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}`;
-
-        const revMatch = lower.match(/\b(0[1-9]|1[0-2])[-/](202\d)\b/);
-        if (revMatch) return `${revMatch[2]}-${revMatch[1]}`;
-
-        return fallbackMonth;
+    // Minuscole senza accenti, per confrontare testi e luoghi.
+    _norm(s) {
+        return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
     },
 
     // Formatta "YYYY-MM" in etichetta leggibile italiana (es. "Ottobre 2026")
@@ -174,503 +85,560 @@ export const AI = {
         return `${names[m] || m} ${y}`;
     },
 
-    // Riconoscimento Intent ed elaborazione dati locali
-    processLocalIntent(q, reports, settings, currentMonth, user) {
-        const targetMonth = this.extractMonthFromQuery(q, currentMonth);
-        const userName = user ? (user.name ? user.name.split(' ')[0] : user.username) : 'Fabio';
+    _lastDayOfMonth(y, m) { // m 1-12
+        return new Date(y, m, 0).getDate();
+    },
 
-        // 1. INTENT: Recupero Dati e Sincronizzazione Cloud
-        if (q.includes('recuper') || q.includes('cloud') || q.includes('database') || q.includes('sincronizz') || q.includes('salvati') || q.includes('persi')) {
-            const count = reports.length;
-            const isPrimary = !user || user.isPrimary;
-            return {
-                text: `☁️ **Gestione e Recupero Dati Cloud:**\n\n` +
-                      `• **Il tuo account:** ${user ? user.name : 'Utente'} (${isPrimary ? 'Amministratore / Principale' : 'Utente Standard'})\n` +
-                      `• **Dati in locale:** ${count} report memorizzati su questo dispositivo\n` +
-                      `• **Come funziona:**\n` +
-                      `  1. Tutti i tuoi report vengono salvati sul database Google Sheets in Cloud.\n` +
-                      `  2. ${isPrimary ? 'Come utente principale, puoi recuperare l\'intero archivio storico aziendale.' : 'Come utente registrato, i tuoi dati vengono salvati e isolati con il tuo ID sul cloud.'}\n` +
-                      `  3. Se accedi da un altro computer o telefono, basta fare il login con le tue credenziali e premere **Sincronizza** per scaricare subito tutti i tuoi dati!\n\n` +
-                      `Vuoi forzare una sincronizzazione con il database cloud adesso?`,
-                action: {
-                    label: '🔄 Sincronizza Dati dal Cloud Ora',
-                    type: 'sync',
-                    view: 'home'
-                }
-            };
-        }
+    _monthRange(y, mNum) {
+        const m = String(mNum).padStart(2, '0');
+        const last = String(this._lastDayOfMonth(y, parseInt(mNum, 10))).padStart(2, '0');
+        return { from: `${y}-${m}-01`, to: `${y}-${m}-${last}`, label: `nel mese di ${this.getMonthLabel(`${y}-${m}`)}` };
+    },
 
-        // 2. INTENT: Login, Multi-Utente e Colleghi
-        if (q.includes('login') || q.includes('altr') || q.includes('collegh') || q.includes('registra') || q.includes('account') || q.includes('profilo') || q.includes('chi sono')) {
-            return {
-                text: `👥 **Accesso e Gestione Utenti Multi-Dispositivo:**\n\n` +
-                      `• **Utente Attuale:** ${user ? user.name : 'Non autenticato'} (${user ? (user.email || user.username) : ''})\n` +
-                      `` +
-                      `**Come funziona per te e i colleghi:**\n` +
-                      `• **Utente Principale (Fabio Sandrini):** Recupera tutti i dati storici dal cloud con login rapido (account: fabio.sandrini / fabio.sandrini@tecnosistem.com).\n` +
-                      `• **Altri Utenti:** Possono cliccare su *"Crea un nuovo account utente"* nella schermata di login. L'account viene salvato sia in locale che sul database Cloud di Tecnosistem, così possono salvare lì i propri orari e ritrovarli su qualsiasi dispositivo!\n` +
-                      `• **Accesso Google & Recupero Sicuro:** Accesso istantaneo con Google o recupero password tramite OTP temporaneo verificato da amministratore.`,
-                action: {
-                    label: '👤 Apri Menu Profilo',
-                    type: 'user_menu'
-                }
-            };
-        }
+    // ---------- Proprieta' dei dati: SOLO l'utente loggato ----------
 
-        // 3. INTENT: Ultimi report / Lavori recenti
-        if (q.includes('ultim') || q.includes('recent') || q.includes('ieri') && !q.includes('dalle')) {
-            if (reports.length === 0) {
-                return {
-                    text: `Non risultano ancora report registrati per il tuo utente. Prova a premere l'icona del cloud per sincronizzare o compila un nuovo report!`
-                };
-            }
-            const latest = reports.slice(0, 3);
-            const listStr = latest.map(r => {
-                const d = r.date ? r.date.split('-').reverse().join('/') : 'Data N/D';
-                const typeStr = (r.type || 'Lavoro').toUpperCase();
-                return `• **${d}** - ${typeStr} presso *${r.location || 'Sede'}*: **${r.totalHours || '0'}h** (dalle ${r.startTime || '--'} alle ${r.endTime || '--'})`;
-            }).join('\n');
+    // Id proprietario di un report: userId, oppure i campi storici
+    // user/userid (nel foglio la colonna e' "user" e contiene l'id).
+    _ownerId(r) {
+        if (!r) return '';
+        return String(r.userId || r.user || r.userid || '').trim();
+    },
 
-            return {
-                text: `📋 **I tuoi ultimi interventi registrati:**\n\n${listStr}\n\nPuoi visualizzare l'elenco completo nello Storico o esportare il PDF mensile.`,
-                action: {
-                    label: '📜 Vai allo Storico',
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
-        }
+    // Un report entra nel dataset AI solo se il suo id proprietario e'
+    // l'id dell'utente loggato. L'email NON si usa mai come criterio
+    // (campo ambiguo: nel foglio convivono email storiche e attuali).
+    // Eccezione documentata: i report storici senza alcun proprietario
+    // (ne' id ne' email) sono del primario, unico utente prima del
+    // multi-tenant; li vede solo lui, mai gli altri utenti.
+    _isOwnDatasetReport(r, user) {
+        if (!r || !user || !user.id) return false;
+        const owner = this._ownerId(r);
+        if (owner) return owner === String(user.id);
+        const email = String(r.userEmail || r.useremail || '').trim();
+        if (email) return false;
+        return !!user.isPrimary;
+    },
 
-        // 4. INTENT: Giorni mancanti / Controllo anomalie
-        if (q.includes('mancant') || q.includes('buchi') || q.includes('vuot') || q.includes('dimenticat') || q.includes('anomali')) {
-            return this.checkMissingDays(reports, targetMonth, user);
-        }
+    // ---------- Dataset: tutti i report DELL'UTENTE, dalla registrazione a oggi ----------
 
-        // INTENT SPECIFICO: Ferie e Vacanze (prioritario rispetto a "ore")
-        if (q.includes('ferie') || q.includes('vacanz')) {
-            return this.calculateFerieSummary(reports, targetMonth);
-        }
-
-        // INTENT SPECIFICO: Malattia e Infortunio
-        if (q.includes('malattia') || q.includes('infortun')) {
-            return this.calculateMalattiaSummary(reports, targetMonth);
-        }
-
-        // INTENT SPECIFICO: Permessi e ROL
-        if (q.includes('permess') || q.includes('rol')) {
-            return this.calculatePermessiSummary(reports, targetMonth);
-        }
-
-        // INTENT SPECIFICO: Assenze generiche
-        if (q.includes('assenz') && !q.includes('senza')) {
-            return this.calculateFerieSummary(reports, targetMonth);
-        }
-
-        // INTENT SPECIFICO: Straordinari
-        if (q.includes('straordinar') || q.includes('ore extra') || q.includes('maggiorat')) {
-            return this.calculateStraordinariSummary(reports, settings, targetMonth);
-        }
-
-        // INTENT SPECIFICO: Trasferte e Diarie
-        if (q.includes('trasfert') || q.includes('diaria') || q.includes('pernott') || q.includes('estero')) {
-            return this.calculateTrasferteSummary(reports, settings, targetMonth);
-        }
-
-        // 5. INTENT: Calcolo / Stima Stipendio
-        if (q.includes('stipendio') || q.includes('paga') || q.includes('netto') || q.includes('lordo') || q.includes('quanto prendo') || q.includes('guadagn')) {
-            return this.calculateSalarySummary(reports, settings, targetMonth);
-        }
-
-        // 6. INTENT: Riepilogo Ore e Straordinari
-        if (q.includes('ore') || q.includes('straordinar') || q.includes('riepilogo') || q.includes('totale') || q.includes('lavorat')) {
-            return this.calculateHoursSummary(reports, targetMonth);
-        }
-
-        // 7. INTENT: Compilazione Rapida Report con testo naturale
-        if (q.includes('compila') || q.includes('inserisci') || q.includes('trasferta') || q.includes('sede') || q.includes('dalle') || q.includes('ferie') || q.includes('malattia')) {
-            const parsed = this.parseReportFromText(q);
-            if (parsed) {
-                return {
-                    text: `Ho compreso i dettagli del tuo report:\n\n` +
-                          `📅 **Data:** ${parsed.date}\n` +
-                          `🏢 **Tipo:** ${parsed.typeLabel}\n` +
-                          `📍 **Luogo:** ${parsed.location || 'In sede'}\n` +
-                          `⏱️ **Orario:** ${parsed.startTime} - ${parsed.endTime} (${parsed.totalHours} ore)\n` +
-                          (parsed.lunchBreak ? `🍽️ **Pausa Mensa:** Sì (1h)\n` : '') +
-                          (parsed.absence ? `🏖️ **Assenza:** ${parsed.absence}\n` : '') +
-                          `\nVuoi che lo registri subito nel tuo archivio e lo sincronizzi sul cloud?`,
-                    action: {
-                        label: '💾 Salva Report Ora',
-                        type: 'save_report',
-                        payload: parsed
-                    }
-                };
-            }
-        }
-
-        // 8. INTENT: Regolamento e Indennità Trasferte (CCNL / Tecnosistem)
-        if (q.includes('indennit') || q.includes('diaria') || q.includes('notte') || q.includes('rientro') || q.includes('estero') || q.includes('regol') || q.includes('tariffe')) {
-            return {
-                text: `Ecco le tariffe e indennità attualmente impostate:\n\n` +
-                      `🚗 **Trasferta con Rientro:** € ${settings.allowanceReturn?.toFixed(2) || '30.00'} al giorno\n` +
-                      `🏨 **Trasferta con Pernottamento:** € ${settings.allowanceOvernight?.toFixed(2) || '60.00'} al giorno\n` +
-                      `✈️ **Trasferta Estero:** € ${settings.allowanceForeign?.toFixed(2) || '105.00'} al giorno\n` +
-                      `⏱️ **Paga Oraria Base:** € ${settings.hourlyRate?.toFixed(2) || '17.23'}/h\n` +
-                      `📈 **Maggiorazione Straordinari:** +25% feriali (prime 2h), +50% oltre o festivi.`
-            };
-        }
-
-        // Default: Guida completa e suggerimenti
+    buildUserDataset(reports, user) {
+        const empty = {
+            userId: '', userName: '', signupDate: null,
+            rows: [], locations: [], months: {},
+            missing: { month: '', list: [], count: 0 },
+            totalReports: 0, firstDate: '', lastDate: ''
+        };
+        if (!user || !user.id) return empty;
+        const own = (reports || []).filter(r => this._isOwnDatasetReport(r, user));
+        const rows = own
+            .filter(r => r && r.date && /^\d{4}-\d{2}-\d{2}$/.test(String(r.date)))
+            .map(r => ({
+                date: String(r.date),
+                location: String(r.location || '').trim(),
+                type: String(r.type || 'sede'),
+                hours: this._num(r.totalHours),
+                ot25: this._num(r.overtime25),
+                ot50: this._num(r.overtime50),
+                otLegacy: this._num(r.overtime),
+                absence: String(r.absence || '').trim().toLowerCase(),
+                notes: String(r.notes || '').trim()
+            }))
+            .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        const locations = [];
+        rows.forEach(r => { if (r.location && !locations.includes(r.location)) locations.push(r.location); });
+        const months = {};
+        rows.forEach(r => {
+            const m = r.date.slice(0, 7);
+            const agg = months[m] || (months[m] = { hours: 0, ot25: 0, ot50: 0, days: 0, absences: 0, rientro: 0, notte: 0, estero: 0 });
+            agg.hours += r.hours;
+            agg.ot25 += r.ot25;
+            agg.ot50 += r.ot50;
+            if (r.absence) agg.absences++;
+            else if (r.hours > 0) agg.days++;
+            if (r.type === 'trasferta_rientro') agg.rientro++;
+            if (r.type === 'trasferta_notte') agg.notte++;
+            if (r.type === 'trasferta_estero') agg.estero++;
+        });
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const missingList = this.computeMissingDays(rows, currentMonth, this._signupDateStr(user));
         return {
-            text: `Ciao **${userName}**! Sono il tuo assistente AI per **Orari TS**.\n\n` +
-                  `Ecco alcune cose pratiche che posso fare per te in qualsiasi momento:\n\n` +
-                  `• ☁️ **"Come recupero i miei dati?"** - Verifica connessione e recupero dal database cloud\n` +
-                  `• 👥 **"Come funziona l'accesso per altri utenti?"** - Spiegazione registrazione e salvataggio cloud\n` +
-                  `• 📊 **"Riepilogo ore questo mese"** - Calcolo ore totali e straordinari (25% / 50%)\n` +
-                  `• 💰 **"Stima stipendio"** - Calcolo lordo e netto stimato secondo CCNL\n` +
-                  `• ⚠️ **"Controlla giorni mancanti"** - Trova giornate feriali senza report da compilare\n` +
-                  `• 📝 **"Oggi trasferta a Verona dalle 8 alle 18"** - Compilazione rapida automatica\n` +
-                  `• 📋 **"I miei ultimi interventi"** - Storico rapido dei lavori recenti\n\n` +
-                  `*Tocca uno dei pulsanti in alto o scrivi la tua richiesta in italiano!*`
+            userId: String(user.id),
+            userName: user.name || user.username || '',
+            signupDate: this._signupDateStr(user),
+            rows, locations, months,
+            missing: { month: currentMonth, list: missingList, count: missingList.length },
+            totalReports: rows.length,
+            firstDate: rows.length ? rows[0].date : '',
+            lastDate: rows.length ? rows[rows.length - 1].date : ''
         };
     },
 
-    // 1. Calcolo specifico Ore di Ferie
-    calculateFerieSummary(reports, monthStr) {
-        const monthLabel = this.getMonthLabel(monthStr);
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-        
-        const ferieReports = monthReports.filter(r => 
-            (r.absence && r.absence.toLowerCase() === 'ferie') ||
-            (r.notes && r.notes.toLowerCase().includes('ferie')) ||
-            (r.type && r.type.toLowerCase().includes('ferie'))
+    // Data di iscrizione dell'utente corrente ('YYYY-MM-DD', ora locale)
+    // o null se non disponibile (utenti vecchi senza createdAt): in quel
+    // caso resta il comportamento attuale, senza filtro.
+    _signupDateStr(user) {
+        try {
+            const u = user || (typeof window !== 'undefined' && window.Auth && window.Auth.getCurrentUser ? window.Auth.getCurrentUser() : null);
+            if (u && u.createdAt) {
+                const sd = new Date(u.createdAt);
+                if (!isNaN(sd.getTime())) {
+                    return `${sd.getFullYear()}-${String(sd.getMonth() + 1).padStart(2, '0')}-${String(sd.getDate()).padStart(2, '0')}`;
+                }
+            }
+        } catch (e) { /* createdAt non disponibile: nessun filtro */ }
+        return null;
+    },
+
+    // Giorni feriali mancanti in un mese (elenco 'YYYY-MM-DD').
+    // Stesso criterio della home: lun-ven, festivita' italiane escluse
+    // come i weekend; mai i giorni STRETTAMENTE precedenti
+    // all'iscrizione; il giorno stesso resta mancante se senza report,
+    // anche se l'iscrizione e' avvenuta dopo le 17:00.
+    computeMissingDays(rows, monthStr, signupDateStr) {
+        const year = parseInt(String(monthStr || '').split('-')[0], 10);
+        const month = parseInt(String(monthStr || '').split('-')[1], 10) - 1;
+        if (isNaN(year) || isNaN(month) || month < 0 || month > 11) return [];
+        const today = new Date();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
+        const reportedDays = new Set(
+            (rows || []).filter(r => r.date && r.date.startsWith(monthStr)).map(r => parseInt(r.date.split('-')[2], 10))
         );
+        const missing = [];
+        for (let d = 1; d <= maxDay; d++) {
+            const dateObj = new Date(year, month, d);
+            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+                ? Festivita.isGiornoLavorativo(dateObj)
+                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
+            if (!isWorkDay || reportedDays.has(d)) continue;
+            const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            if (signupDateStr && dateStr < signupDateStr) continue;
+            missing.push(dateStr);
+        }
+        return missing;
+    },
 
-        let totalHours = 0;
-        const details = [];
+    // ---------- Intervalli di date in linguaggio naturale ----------
 
-        ferieReports.forEach(r => {
-            const h = parseFloat(r.totalHours) || 8;
-            totalHours += h;
-            const d = r.date.split('-').reverse().join('/');
-            details.push(`• 📅 **${d}**: ${h} ore di ferie${r.notes ? ` (*${r.notes}*)` : ''}`);
-        });
+    _monthNames() {
+        return [
+            ['gennaio', '01'], ['febbraio', '02'], ['marzo', '03'], ['aprile', '04'],
+            ['maggio', '05'], ['giugno', '06'], ['luglio', '07'], ['agosto', '08'],
+            ['settembre', '09'], ['ottobre', '10'], ['novembre', '11'], ['dicembre', '12'],
+            ['gen', '01'], ['feb', '02'], ['mar', '03'], ['apr', '04'], ['mag', '05'],
+            ['giu', '06'], ['lug', '07'], ['ago', '08'], ['set', '09'], ['ott', '10'],
+            ['nov', '11'], ['dic', '12']
+        ];
+    },
 
-        if (ferieReports.length === 0) {
-            return {
-                text: `🏖️ **Ore di Ferie per ${monthLabel}:**\n\n` +
-                      `Nel mese di **${monthLabel}** non risultano registrate ore o giornate di ferie.\n\n` +
-                      `Tutte le attività registrate per questo mese sono di lavoro effettivo o trasferte.`,
-                action: {
-                    label: '⏱️ Apri Storico ' + monthLabel,
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
+    // Estrae l'intervallo dalla domanda: "da giugno ad oggi", "a giugno",
+    // "giugno 2025", "da giugno a settembre", "questo mese", "mese scorso",
+    // "quest'anno", "oggi", "ieri", "questa settimana", "dal 3 giugno al
+    // 10 luglio", "dal 01/06/2026 al 30/09/2026". Ritorna
+    // { from, to, label } con date 'YYYY-MM-DD', o null se non c'e'
+    // nessun riferimento temporale.
+    parseDateRange(q, todayOverride) {
+        const nq = this._norm(q);
+        const today = this._todayStr(todayOverride);
+        const [ty, tm, td] = today.split('-').map(Number);
+        const todayD = new Date(ty, tm - 1, td);
+        const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const labelRange = (from, to) => `dal ${this._fmtDateIT(from)} al ${this._fmtDateIT(to)}`;
+
+        // Date esplicite gg/mm/aaaa o aaaa-mm-gg
+        const fullDates = [];
+        let m;
+        const reDMY = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/g;
+        while ((m = reDMY.exec(nq))) {
+            const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10), yy = parseInt(m[3], 10);
+            if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) fullDates.push(`${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`);
+        }
+        const reISO = /(\d{4})-(\d{1,2})-(\d{1,2})/g;
+        while ((m = reISO.exec(nq))) {
+            const yy = parseInt(m[1], 10), mm = parseInt(m[2], 10), dd = parseInt(m[3], 10);
+            if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) fullDates.push(`${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`);
+        }
+        if (fullDates.length >= 2) {
+            const from = fullDates[0] <= fullDates[1] ? fullDates[0] : fullDates[1];
+            const to = fullDates[0] <= fullDates[1] ? fullDates[1] : fullDates[0];
+            return { from, to, label: labelRange(from, to) };
+        }
+        if (fullDates.length === 1) {
+            return { from: fullDates[0], to: fullDates[0], label: `il ${this._fmtDateIT(fullDates[0])}` };
         }
 
-        return {
-            text: `🏖️ **Riepilogo Ore di Ferie per ${monthLabel}:**\n\n` +
-                  `Nel mese di **${monthLabel}** hai usufruito di **${totalHours} ore di ferie** (${ferieReports.length} giornat${ferieReports.length === 1 ? 'a' : 'e'}):\n\n` +
-                  details.join('\n') + `\n\n` +
-                  `Totale ferie godute: **${totalHours} ore** (**${ferieReports.length} giorni**).`,
-            action: {
-                label: '⏱️ Apri Storico ' + monthLabel,
-                type: 'navigate',
-                view: 'history'
+        // Menzioni di mesi (nomi lunghi prima, poi abbreviazioni)
+        const months = this._monthNames();
+        const alt = months.map(([name]) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        const monthRe = new RegExp(`\\b(${alt})\\b`, 'g');
+        const mentions = [];
+        while ((m = monthRe.exec(nq))) {
+            const num = months.find(([n]) => n === m[1])[1];
+            const before = nq.slice(Math.max(0, m.index - 8), m.index);
+            const dayM = before.match(/(\d{1,2})\s*$/);
+            mentions.push({ num, index: m.index, day: dayM ? parseInt(dayM[1], 10) : null });
+        }
+        const yearM = nq.match(/\b(202\d)\b/);
+        const year = yearM ? parseInt(yearM[1], 10) : ty;
+        const hasDa = /\bda\b|\bdal\b/.test(nq);
+        const hasOggi = /\boggi\b/.test(nq);
+
+        if (mentions.length >= 2) {
+            const a = mentions[0], b = mentions[1];
+            let y1 = year, y2 = year;
+            // "da novembre a gennaio": il secondo mese e' dell'anno dopo.
+            if (parseInt(b.num, 10) < parseInt(a.num, 10) && !yearM) y2 = y1 + 1;
+            const from = `${y1}-${a.num}-${String(a.day || 1).padStart(2, '0')}`;
+            const to = `${y2}-${b.num}-${String(b.day || this._lastDayOfMonth(y2, parseInt(b.num, 10))).padStart(2, '0')}`;
+            return { from, to, label: labelRange(from, to) };
+        }
+        if (mentions.length === 1) {
+            const a = mentions[0];
+            if (hasDa || hasOggi) {
+                const from = `${year}-${a.num}-${String(a.day || 1).padStart(2, '0')}`;
+                return { from, to: today, label: labelRange(from, today) };
             }
+            return this._monthRange(year, a.num);
+        }
+
+        if (/\bquesto mese\b|\bmese corrente\b|\bmese in corso\b/.test(nq)) return this._monthRange(ty, tm);
+        if (/\bmese scorso\b|\bscorso mese\b|\bmese passato\b/.test(nq)) {
+            let y = ty, mm = tm - 1;
+            if (mm < 1) { mm = 12; y--; }
+            return this._monthRange(y, mm);
+        }
+        if (/\bquest.?anno\b|\bquesto anno\b/.test(nq)) return { from: `${ty}-01-01`, to: today, label: `nel ${ty} fino ad oggi` };
+        if (/\banno scorso\b/.test(nq)) return { from: `${ty - 1}-01-01`, to: `${ty - 1}-12-31`, label: `nell'anno ${ty - 1}` };
+        if (/\boggi\b/.test(nq)) return { from: today, to: today, label: 'oggi' };
+        if (/\bieri\b/.test(nq)) {
+            const y = new Date(todayD); y.setDate(y.getDate() - 1);
+            return { from: iso(y), to: iso(y), label: 'ieri' };
+        }
+        if (/\bquesta settimana\b/.test(nq)) {
+            const dow = (todayD.getDay() + 6) % 7; // lunedi' = 0
+            const mon = new Date(todayD); mon.setDate(mon.getDate() - dow);
+            return { from: iso(mon), to: today, label: 'questa settimana' };
+        }
+        if (/\bsettimana scorsa\b/.test(nq)) {
+            const dow = (todayD.getDay() + 6) % 7;
+            const mon = new Date(todayD); mon.setDate(mon.getDate() - dow - 7);
+            const sun = new Date(mon); sun.setDate(sun.getDate() + 6);
+            return { from: iso(mon), to: iso(sun), label: 'la settimana scorsa' };
+        }
+        if (yearM) {
+            const y = parseInt(yearM[1], 10);
+            if (y === ty) return { from: `${y}-01-01`, to: today, label: `nel ${y} fino ad oggi` };
+            return { from: `${y}-01-01`, to: `${y}-12-31`, label: `nell'anno ${y}` };
+        }
+        return null;
+    },
+
+    // ---------- Luogo ----------
+
+    // Trova il luogo nei dati dell'utente, dal testo della domanda.
+    // Ritorna { status: 'ok', location } | { status: 'ambiguous', matches }
+    // | { status: 'generic' } (parla di un luogo senza nominarlo)
+    // | { status: 'sede' } ("in sede") | { status: 'none' } (nessun luogo).
+    _findLocation(q, dataset) {
+        const nq = this._norm(q);
+        const locs = dataset.locations || [];
+        const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const boundary = (name) => new RegExp(`(^|[^a-z0-9])${esc(name)}([^a-z0-9]|$)`);
+        const matches = locs.filter(loc => boundary(this._norm(loc)).test(nq));
+        if (matches.length === 1) return { status: 'ok', location: matches[0] };
+        if (matches.length > 1) {
+            // "Verona Sud" contiene "Verona": se il nome piu' lungo
+            // contiene gli altri, vince il piu' specifico.
+            const sorted = matches.slice().sort((a, b) => b.length - a.length);
+            const longest = this._norm(sorted[0]);
+            if (sorted.slice(1).every(o => longest.includes(this._norm(o)))) {
+                return { status: 'ok', location: sorted[0] };
+            }
+            return { status: 'ambiguous', matches };
+        }
+        if (/\bsede\b/.test(nq)) return { status: 'sede' };
+        // Luogo nominato ma non nei dati ("presso Roma", "a Roma"):
+        // prima parola dopo presso/a/da/in/al, esclusi mesi, giorni,
+        // articoli e parole generiche.
+        const stop = new Set(['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre', 'gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic', 'oggi', 'ieri', 'sede', 'trasferta', 'ferie', 'malattia', 'permesso', 'rol', 'lavoro', 'ufficio', 'casa', 'lunedi', 'martedi', 'mercoledi', 'giovedi', 'venerdi', 'sabato', 'domenica']);
+        const genericWords = new Set(['luogo', 'cliente', 'cantiere', 'posto']);
+        const placeRe = /\b(?:presso|a|da|in|al|alla|dal|dalla)\s+([a-z]{3,})/g;
+        let pm;
+        while ((pm = placeRe.exec(nq))) {
+            const w = pm[1];
+            if (genericWords.has(w)) return { status: 'generic' };
+            if (stop.has(w)) continue;
+            return { status: 'notfound', name: w };
+        }
+        if (/\bpresso\b|\bluogo\b|\bcliente\b|\bcantiere\b/.test(nq)) return { status: 'generic' };
+        return { status: 'none' };
+    },
+
+    // ---------- Lettura della domanda ----------
+
+    // Classifica la domanda in modo strutturato (niente parole chiave a
+    // indovinare la risposta: qui si capisce SOLO cosa chiede l'utente,
+    // il calcolo avviene dopo, sui dati). Ritorna
+    // { kind, range, loc, month, parsed }.
+    parseQuestion(q, dataset, todayOverride) {
+        const nq = this._norm(q);
+        const range = this.parseDateRange(q, todayOverride);
+        const loc = this._findLocation(q, dataset);
+        const R = (res) => res.some(re => re.test(nq));
+        const monthOf = () => {
+            if (range && range.from.slice(0, 7) === range.to.slice(0, 7)) return range.from.slice(0, 7);
+            return new Date().toISOString().slice(0, 7);
+        };
+        // Compilazione: istruzione esplicita con dettagli (data/ora/luogo).
+        if ((nq.includes('compila') || nq.includes('inserisci') || (nq.includes('registra') && !nq.includes('registrazione'))) &&
+            (/\bdalle\b/.test(nq) || /\b\d{1,2}[:.]\d{2}\b/.test(nq) || nq.includes('oggi') || nq.includes('ieri') || R([/\blunedi\b/, /\bmartedi\b/, /\bmercoledi\b/, /\bgiovedi\b/, /\bvenerdi\b/]))) {
+            const parsed = this.parseReportFromText(nq);
+            if (parsed) return { kind: 'compile', parsed, range, loc };
+        }
+        if (R([/\bmancan/, /\bmanca\b/, /\bbuchi\b/, /\bdimenticat/, /\bvuot/, /\banomali/])) {
+            return { kind: 'missing', month: monthOf(), range, loc };
+        }
+        if (R([/\bferie\b/, /\bvacanz/])) return { kind: 'ferie', range, loc };
+        if (R([/\bmalattia\b/, /\binfortunio\b/])) return { kind: 'malattia', range, loc };
+        if (R([/\bpermess/, /\brol\b/])) return { kind: 'permessi', range, loc };
+        if (R([/\bstraordinar/, /\bore extra\b/, /\bmaggiorat/])) return { kind: 'overtime', range, loc };
+        if (R([/\btariff/, /\bindennit/, /\bregol/])) return { kind: 'rates', range, loc };
+        if (R([/\btrasfert/, /\bdiaria\b/, /\bpernott/, /\bestero\b/])) return { kind: 'trasferte', range, loc };
+        if (R([/\bstipendio\b/, /\bpaga\b/, /\bnetto\b/, /\blordo\b/, /\bquanto prendo\b/, /\bguadagn/])) {
+            return { kind: 'salary', month: monthOf(), range, loc };
+        }
+        if (R([/\briepilogo\b/, /\briassunto\b/, /\bresoconto\b/])) {
+            return { kind: 'summary', month: monthOf(), range, loc };
+        }
+        if (R([/\bore\b/, /\blavorat/, /\btotale\b/])) return { kind: 'hours', range, loc };
+        if (R([/\brecuper/, /\bcloud\b/, /\bsincronizz/, /\bsalvat/, /\bpersi\b/])) return { kind: 'help-cloud', range, loc };
+        if (R([/\blogin\b/, /\bcollegh/, /\baccount\b/, /\bprofilo\b/, /\bchi sono\b/, /\baccesso\b/, /\bregistraz/, /\baltri utenti\b/])) return { kind: 'help-login', range, loc };
+        return { kind: 'unknown', range, loc };
+    },
+
+    // ---------- Calcolo deterministico delle risposte ----------
+
+    _filterRows(dataset, range, loc) {
+        let rows = dataset.rows || [];
+        if (range) rows = rows.filter(r => r.date >= range.from && r.date <= range.to);
+        if (loc && loc.status === 'ok') {
+            const target = this._norm(loc.location);
+            rows = rows.filter(r => this._norm(r.location) === target);
+        } else if (loc && loc.status === 'sede') {
+            rows = rows.filter(r => r.type === 'sede');
+        }
+        return rows;
+    },
+
+    // Elenco dei giorni contati, con ore: fino a 31 righe una per una,
+    // oltre si raggruppa per mese con subtotali (la somma resta esatta).
+    _dayList(rows, opts) {
+        const showLoc = !!(opts && opts.showLocation);
+        const line = (r) => {
+            let s = `• ${this._fmtDateIT(r.date)}`;
+            if (showLoc && r.location) s += ` · ${r.location}`;
+            s += ` · ${this._fmtHours(r.hours)}h`;
+            if (r.absence) s += ` (${r.absence})`;
+            return s;
+        };
+        if (rows.length <= 31) return rows.map(line).join('\n');
+        const groups = {};
+        rows.forEach(r => {
+            const m = r.date.slice(0, 7);
+            const g = groups[m] || (groups[m] = { hours: 0, days: 0 });
+            g.hours += r.hours; g.days++;
+        });
+        return Object.keys(groups).sort().map(m =>
+            `• ${this.getMonthLabel(m)}: ${this._fmtHours(groups[m].hours)}h (${groups[m].days} giorni)`).join('\n');
+    },
+
+    // Risolve il luogo della domanda: ritorna un testo di chiarimento
+    // quando il luogo e' ambiguo o generico, altrimenti null.
+    _locationClarification(parsed, dataset) {
+        const loc = parsed.loc;
+        if (loc && loc.status === 'ambiguous') {
+            return { text: `Ho trovato più luoghi simili: **${loc.matches.join(', ')}**. Quale intendi?`, source: 'locale' };
+        }
+        if (loc && loc.status === 'notfound') {
+            const name = loc.name.charAt(0).toUpperCase() + loc.name.slice(1);
+            return { text: `Non trovo il luogo **${name}** nei tuoi dati. I luoghi registrati sono: **${(dataset.locations || []).join(', ') || 'nessuno'}**.`, source: 'locale' };
+        }
+        if (loc && loc.status === 'generic') {
+            const list = (dataset.locations || []).join(', ') || 'nessun luogo registrato';
+            return { text: `Dimmi il luogo: nei tuoi dati ci sono **${list}**.`, source: 'locale' };
+        }
+        return null;
+    },
+
+    // Intervallo di default: con un luogo e senza periodo, tutto lo
+    // storico dell'utente; senza luogo, il mese corrente.
+    _defaultRange(parsed, dataset) {
+        const loc = parsed.loc;
+        if (loc && (loc.status === 'ok' || loc.status === 'sede') && dataset.firstDate) {
+            const to = this._todayStr();
+            return { from: dataset.firstDate, to, label: `dal ${this._fmtDateIT(dataset.firstDate)} al ${this._fmtDateIT(to)}` };
+        }
+        const cm = new Date().toISOString().slice(0, 7);
+        return this._monthRange(parseInt(cm.split('-')[0], 10), cm.split('-')[1]);
+    },
+
+    _answerHours(parsed, dataset) {
+        const clar = this._locationClarification(parsed, dataset);
+        if (clar) return clar;
+        const range = parsed.range || this._defaultRange(parsed, dataset);
+        const rows = this._filterRows(dataset, range, parsed.loc);
+        const loc = parsed.loc;
+        const where = loc && loc.status === 'ok' ? ` presso **${loc.location}**` : loc && loc.status === 'sede' ? ' in sede' : '';
+        if (!rows.length) {
+            return { text: `Non trovo ore${where} ${range.label}. Controlla il luogo o il periodo: nei tuoi dati ci sono **${(dataset.locations || []).join(', ') || 'nessun luogo registrato'}**.`, source: 'locale' };
+        }
+        const total = rows.reduce((s, r) => s + r.hours, 0);
+        return {
+            text: `**Ore${where} ${range.label}:**\n\n` +
+                  this._dayList(rows, { showLocation: !(loc && loc.status === 'ok' || loc && loc.status === 'sede') }) +
+                  `\n\n**Totale: ${this._fmtHours(total)}h in ${rows.length} giorn${rows.length === 1 ? 'o' : 'i'}.**`,
+            source: 'locale'
         };
     },
 
-    // 2. Calcolo specifico Ore di Malattia / Infortunio
-    calculateMalattiaSummary(reports, monthStr) {
-        const monthLabel = this.getMonthLabel(monthStr);
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-        
-        const malattiaReports = monthReports.filter(r => 
-            (r.absence && (r.absence.toLowerCase() === 'malattia' || r.absence.toLowerCase() === 'infortunio')) ||
-            (r.notes && (r.notes.toLowerCase().includes('malattia') || r.notes.toLowerCase().includes('infortunio')))
-        );
-
-        let totalHours = 0;
-        const details = [];
-
-        malattiaReports.forEach(r => {
-            const h = parseFloat(r.totalHours) || 8;
-            totalHours += h;
-            const d = r.date.split('-').reverse().join('/');
-            details.push(`• 🩺 **${d}**: ${h} ore (Malattia/Infortunio)${r.notes ? ` (*${r.notes}*)` : ''}`);
-        });
-
-        if (malattiaReports.length === 0) {
-            return {
-                text: `🩺 **Ore di Malattia per ${monthLabel}:**\n\n` +
-                      `Nel mese di **${monthLabel}** non risultano registrati giorni di assenza per malattia.`,
-                action: {
-                    label: '⏱️ Apri Storico ' + monthLabel,
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
+    _answerOvertime(parsed, dataset) {
+        const clar = this._locationClarification(parsed, dataset);
+        if (clar) return clar;
+        const range = parsed.range || this._defaultRange(parsed, dataset);
+        const rows = this._filterRows(dataset, range, parsed.loc)
+            .filter(r => (r.ot25 + r.ot50) > 0 || r.otLegacy > 0);
+        const loc = parsed.loc;
+        const where = loc && loc.status === 'ok' ? ` presso **${loc.location}**` : loc && loc.status === 'sede' ? ' in sede' : '';
+        if (!rows.length) {
+            return { text: `Non risultano straordinari${where} ${range.label}.`, source: 'locale' };
         }
-
+        let ot25 = 0, ot50 = 0, otTot = 0;
+        const lines = rows.map(r => {
+            const o25 = r.ot25, o50 = r.ot50;
+            const tot = (o25 + o50) > 0 ? (o25 + o50) : r.otLegacy;
+            ot25 += o25; ot50 += o50; otTot += tot;
+            const sub = [];
+            if (o25 > 0) sub.push(`${this._fmtHours(o25)}h al 25%`);
+            if (o50 > 0) sub.push(`${this._fmtHours(o50)}h al 50%`);
+            let s = `• ${this._fmtDateIT(r.date)}`;
+            if (!(loc && (loc.status === 'ok' || loc.status === 'sede')) && r.location) s += ` · ${r.location}`;
+            s += ` · ${this._fmtHours(tot)}h straordinario${sub.length ? ` (${sub.join(', ')})` : ''}`;
+            return s;
+        });
         return {
-            text: `🩺 **Riepilogo Malattia per ${monthLabel}:**\n\n` +
-                  `Nel mese di **${monthLabel}** hai registrato **${totalHours} ore di malattia** (${malattiaReports.length} giornat${malattiaReports.length === 1 ? 'a' : 'e'}):\n\n` +
-                  details.join('\n'),
-            action: {
-                label: '⏱️ Apri Storico ' + monthLabel,
-                type: 'navigate',
-                view: 'history'
-            }
+            text: `**Straordinari${where} ${range.label}:**\n\n` + lines.join('\n') +
+                  `\n\n**Totale: ${this._fmtHours(otTot)}h** (${this._fmtHours(ot25)}h al 25%, ${this._fmtHours(ot50)}h al 50%).`,
+            source: 'locale'
         };
     },
 
-    // 3. Calcolo specifico Permessi / ROL
-    calculatePermessiSummary(reports, monthStr) {
-        const monthLabel = this.getMonthLabel(monthStr);
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-        
-        const permessiReports = monthReports.filter(r => 
-            (r.absence && (r.absence.toLowerCase() === 'permesso' || r.absence.toLowerCase() === 'rol')) ||
-            (r.notes && (r.notes.toLowerCase().includes('permesso') || r.notes.toLowerCase().includes('rol')))
-        );
-
-        let totalHours = 0;
-        const details = [];
-
-        permessiReports.forEach(r => {
-            const h = parseFloat(r.totalHours) || 0;
-            totalHours += h;
-            const d = r.date.split('-').reverse().join('/');
-            details.push(`• ⏱️ **${d}**: ${h} ore (Permesso/ROL)${r.notes ? ` (*${r.notes}*)` : ''}`);
-        });
-
-        if (permessiReports.length === 0) {
-            return {
-                text: `⏱️ **Permessi e ROL per ${monthLabel}:**\n\n` +
-                      `Nel mese di **${monthLabel}** non risultano permessi registrati.`,
-                action: {
-                    label: '⏱️ Apri Storico ' + monthLabel,
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
+    _answerMissing(parsed, dataset) {
+        const month = parsed.month;
+        const list = this.computeMissingDays(dataset.rows, month, dataset.signupDate);
+        if (!list.length) {
+            return { text: `✅ **Tutto in regola!**\nNon manca nessun giorno lavorativo in ${this.getMonthLabel(month)}.`, source: 'locale' };
         }
-
         return {
-            text: `⏱️ **Riepilogo Permessi per ${monthLabel}:**\n\n` +
-                  `Nel mese di **${monthLabel}** hai registrato **${totalHours} ore di permesso/ROL**:\n\n` +
-                  details.join('\n'),
-            action: {
-                label: '⏱️ Apri Storico ' + monthLabel,
-                type: 'navigate',
-                view: 'history'
-            }
+            text: `⚠️ **Giorni lavorativi senza report in ${this.getMonthLabel(month)}: ${list.length}**\n\n` +
+                  list.map(d => `• ${this._fmtDateIT(d)}`).join('\n'),
+            source: 'locale'
         };
     },
 
-    // 4. Calcolo specifico Straordinari
-    calculateStraordinariSummary(reports, settings, monthStr) {
-        const monthLabel = this.getMonthLabel(monthStr);
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-
-        let ot25Total = 0;
-        let ot50Total = 0;
-        let otTotal = 0;
-        const details = [];
-
-        monthReports.forEach(r => {
-            const ot25 = parseFloat(r.overtime25) || 0;
-            const ot50 = parseFloat(r.overtime50) || 0;
-            const otLeg = parseFloat(r.overtime) || 0;
-            const tot = (ot25 + ot50) > 0 ? (ot25 + ot50) : otLeg;
-
-            if (tot > 0) {
-                ot25Total += ot25;
-                ot50Total += ot50;
-                otTotal += tot;
-                const d = r.date.split('-').reverse().join('/');
-                const sub = [];
-                if (ot25 > 0) sub.push(`${ot25}h al 25%`);
-                if (ot50 > 0) sub.push(`${ot50}h al 50%`);
-                details.push(`• 📈 **${d}**: ${tot}h straordinario (${sub.length > 0 ? sub.join(', ') : 'ordinario'}) presso *${r.location || 'Sede'}*`);
-            }
-        });
-
-        const hourly = parseFloat(settings.hourlyRate) || 17.23;
-        const estimatedComp = (ot25Total * (hourly * 1.25)) + (ot50Total * (hourly * 1.50));
-
-        if (otTotal === 0) {
-            return {
-                text: `📈 **Straordinari per ${monthLabel}:**\n\n` +
-                      `Nel mese di **${monthLabel}** non risultano ore di straordinario registrate.\n` +
-                      `Tutte le attività risultano svolte nell'orario ordinario.`,
-                action: {
-                    label: '⏱️ Apri Storico ' + monthLabel,
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
+    _answerSummary(parsed, dataset) {
+        const month = parsed.month;
+        const agg = dataset.months[month];
+        const missing = this.computeMissingDays(dataset.rows, month, dataset.signupDate);
+        if (!agg) {
+            return { text: `In ${this.getMonthLabel(month)} non ci sono report registrati.${missing.length ? ` Giorni lavorativi mancanti: ${missing.length}.` : ''}`, source: 'locale' };
         }
-
+        const ot = agg.ot25 + agg.ot50;
+        const transfers = agg.rientro + agg.notte + agg.estero;
         return {
-            text: `📈 **Dettaglio Straordinari per ${monthLabel}:**\n\n` +
-                  `• **Totale Straordinari:** **${otTotal.toFixed(1)} ore**\n` +
-                  (ot25Total > 0 ? `  - Straordinario 25%: ${ot25Total.toFixed(1)} ore\n` : '') +
-                  (ot50Total > 0 ? `  - Straordinario 50% / Festivo: ${ot50Total.toFixed(1)} ore\n` : '') +
-                  (estimatedComp > 0 ? `• **Compenso Lordo Stimato:** € ${estimatedComp.toFixed(2)}\n` : '') +
-                  `\n**Giornate con Straordinario:**\n` +
-                  details.join('\n'),
-            action: {
-                label: '💶 Controlla nello Stipendio',
-                type: 'navigate',
-                view: 'salary'
-            }
+            text: `📊 **Riepilogo ${this.getMonthLabel(month)}:**\n\n` +
+                  `• **Giorni lavorati:** ${agg.days}\n` +
+                  `• **Ore totali:** ${this._fmtHours(agg.hours)}h\n` +
+                  `• **Straordinari:** ${this._fmtHours(ot)}h (${this._fmtHours(agg.ot25)}h al 25%, ${this._fmtHours(agg.ot50)}h al 50%)\n` +
+                  (transfers > 0 ? `• **Trasferte:** ${transfers} (rientro: ${agg.rientro}, notte: ${agg.notte}, estero: ${agg.estero})\n` : '') +
+                  `• **Giorni di assenza/ferie:** ${agg.absences}\n` +
+                  `• **Giorni lavorativi mancanti:** ${missing.length}`,
+            source: 'locale'
         };
     },
 
-    // 5. Calcolo specifico Trasferte
-    calculateTrasferteSummary(reports, settings, monthStr) {
-        const monthLabel = this.getMonthLabel(monthStr);
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
+    _answerAbsence(parsed, dataset, kind) {
+        const clar = this._locationClarification(parsed, dataset);
+        if (clar) return clar;
+        const range = parsed.range || this._defaultRange(parsed, dataset);
+        const labels = { ferie: 'ferie', malattia: 'malattia', permessi: 'permessi' };
+        const wanted = kind === 'malattia' ? ['malattia', 'infortunio'] : kind === 'permessi' ? ['permesso', 'rol'] : ['ferie'];
+        const rows = this._filterRows(dataset, range, parsed.loc)
+            .filter(r => wanted.includes(r.absence) || (r.notes && wanted.some(w => this._norm(r.notes).includes(w))));
+        const label = labels[kind];
+        const monthLabel = range.label;
+        if (!rows.length) {
+            return { text: `Non risultano ${label} ${monthLabel}.`, source: 'locale' };
+        }
+        const total = rows.reduce((s, r) => s + (r.hours || 8), 0);
+        return {
+            text: `**${label.charAt(0).toUpperCase() + label.slice(1)} ${monthLabel}: ${this._fmtHours(total)}h (${rows.length} giorn${rows.length === 1 ? 'o' : 'i'})**\n\n` +
+                  this._dayList(rows, { showLocation: true }) +
+                  `\n\n**Totale: ${this._fmtHours(total)}h.**`,
+            source: 'locale'
+        };
+    },
 
-        const trasferte = monthReports.filter(r => r.type && r.type !== 'sede');
-        let rientro = 0;
-        let notte = 0;
-        let estero = 0;
-        const details = [];
-
-        trasferte.forEach(r => {
-            const d = r.date.split('-').reverse().join('/');
-            let label = 'Trasferta con Rientro';
+    _answerTrasferte(parsed, dataset, settings) {
+        const clar = this._locationClarification(parsed, dataset);
+        if (clar) return clar;
+        const range = parsed.range || this._defaultRange(parsed, dataset);
+        const rows = this._filterRows(dataset, range, parsed.loc).filter(r => r.type && r.type !== 'sede');
+        if (!rows.length) {
+            return { text: `Non risultano trasferte ${range.label}. Tutte le attività sono in sede.`, source: 'locale' };
+        }
+        let rientro = 0, notte = 0, estero = 0;
+        const lines = rows.map(r => {
+            let label = 'Trasferta con rientro';
             if (r.type === 'trasferta_rientro') { rientro++; label = '🚗 Rientro in giornata'; }
-            else if (r.type === 'trasferta_notte') { notte++; label = '🏨 Con Pernottamento'; }
+            else if (r.type === 'trasferta_notte') { notte++; label = '🏨 Con pernottamento'; }
             else if (r.type === 'trasferta_estero') { estero++; label = '✈️ Estero'; }
-            details.push(`• **${d}**: ${label} presso *${r.location || 'Cliente'}* (${r.totalHours || 0}h)`);
+            return `• ${this._fmtDateIT(r.date)}: ${label} presso ${r.location || 'Cliente'} (${this._fmtHours(r.hours)}h)`;
         });
-
         const rRate = settings.allowanceReturn !== undefined ? settings.allowanceReturn : 30;
         const nRate = settings.allowanceOvernight !== undefined ? settings.allowanceOvernight : 60;
         const eRate = settings.allowanceForeign !== undefined ? settings.allowanceForeign : 105;
         const totDiaria = (rientro * rRate) + (notte * nRate) + (estero * eRate);
-
-        if (trasferte.length === 0) {
-            return {
-                text: `🚗 **Trasferte per ${monthLabel}:**\n\n` +
-                      `Nel mese di **${monthLabel}** non risultano giornate di trasferta registrate.\n` +
-                      `Tutte le attività risultano svolte in sede.`,
-                action: {
-                    label: '⏱️ Apri Storico ' + monthLabel,
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
-        }
-
         return {
-            text: `🚗 **Riepilogo Trasferte per ${monthLabel}:**\n\n` +
-                  `• **Giorni Totali in Trasferta:** **${trasferte.length} giornate**\n` +
-                  (rientro > 0 ? `  - Con Rientro in giornata (€ ${rRate}/giorno): ${rientro} giorni\n` : '') +
-                  (notte > 0 ? `  - Con Pernottamento (€ ${nRate}/giorno): ${notte} giorni\n` : '') +
-                  (estero > 0 ? `  - Estero (€ ${eRate}/giorno): ${estero} giorni\n` : '') +
-                  (totDiaria > 0 ? `• **Totale Indennità Trasferta:** € ${totDiaria.toFixed(2)}\n` : '') +
-                  `\n**Elenco Interventi Fuori Sede:**\n` +
-                  details.join('\n'),
-            action: {
-                label: '⏱️ Apri Storico ' + monthLabel,
-                type: 'navigate',
-                view: 'history'
-            }
+            text: `🚗 **Trasferte ${range.label}: ${rows.length} giornate**\n\n` +
+                  (rientro > 0 ? `• Con rientro (€ ${rRate}/giorno): ${rientro} giorni\n` : '') +
+                  (notte > 0 ? `• Con pernottamento (€ ${nRate}/giorno): ${notte} giorni\n` : '') +
+                  (estero > 0 ? `• Estero (€ ${eRate}/giorno): ${estero} giorni\n` : '') +
+                  (totDiaria > 0 ? `• **Totale indennità:** € ${totDiaria.toFixed(2)}\n` : '') +
+                  `\n${lines.join('\n')}`,
+            source: 'locale'
         };
     },
 
-    // Calcolo riepilogo ore per il mese specificato
-    calculateHoursSummary(reports, monthStr) {
-        const monthLabel = this.getMonthLabel(monthStr);
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(monthStr));
-        let totalHours = 0;
-        let totalOt = 0;
-        let totalOt25 = 0;
-        let totalOt50 = 0;
-        let daysWorked = 0;
-        let absences = 0;
-        let returnTransfers = 0;
-        let overnightTransfers = 0;
-        let foreignTransfers = 0;
-
-        monthReports.forEach(r => {
-            const h = parseFloat(r.totalHours) || 0;
-            const ot25 = parseFloat(r.overtime25) || 0;
-            const ot50 = parseFloat(r.overtime50) || 0;
-            const otLegacy = parseFloat(r.overtime) || 0;
-            const ot = (ot25 + ot50) > 0 ? (ot25 + ot50) : otLegacy;
-            totalHours += h;
-            totalOt += ot;
-            totalOt25 += ot25;
-            totalOt50 += ot50;
-
-            if (r.absence) {
-                absences++;
-            } else if (h > 0) {
-                daysWorked++;
-            }
-
-            if (r.type === 'trasferta_rientro') returnTransfers++;
-            if (r.type === 'trasferta_notte') overnightTransfers++;
-            if (r.type === 'trasferta_estero') foreignTransfers++;
-        });
-
-        if (monthReports.length === 0) {
-            return {
-                text: `📊 **Riepilogo Orari per ${monthLabel}:**
-
-` +
-                      `Non risultano report o ore registrate per **${monthLabel}** nell'archivio locale.
-
-` +
-                      `💡 *Suggerimento:* Se hai già inserito i dati per questo mese da un altro dispositivo, premi l'icona della nuvoletta ☁️ in alto a destra per sincronizzare subito dal Cloud!`,
-                action: {
-                    label: '⏱️ Apri Storico ' + monthLabel,
-                    type: 'navigate',
-                    view: 'history'
-                }
-            };
-        }
-
-        const transfersCount = returnTransfers + overnightTransfers + foreignTransfers;
-
+    _answerRates(settings) {
+        const r = settings.allowanceReturn !== undefined ? settings.allowanceReturn : 30;
+        const n = settings.allowanceOvernight !== undefined ? settings.allowanceOvernight : 60;
+        const e = settings.allowanceForeign !== undefined ? settings.allowanceForeign : 105;
+        const h = settings.hourlyRate !== undefined ? settings.hourlyRate : 17.23;
         return {
-            text: `📊 **Riepilogo Ore per ${monthLabel}:**
-
-` +
-                  `• **Giorni Lavorati:** ${daysWorked} giorni
-` +
-                  `• **Ore Totali Registrate:** ${totalHours.toFixed(1)} ore
-` +
-                  `• **Straordinari Totali:** ${totalOt.toFixed(1)} ore` + (totalOt > 0 ? ` (${totalOt25.toFixed(1)}h al 25%, ${totalOt50.toFixed(1)}h al 50%)` : '') + `
-` +
-                  (transfersCount > 0 ? `• **Trasferte Effettuate:** ${transfersCount} (Rientro: ${returnTransfers}, Notte: ${overnightTransfers}, Estero: ${foreignTransfers})
-` : '') +
-                  `• **Giorni Assenza / Ferie:** ${absences} giorni
-
-` +
-                  (totalOt > 0 
-                    ? `Hai registrato **${totalOt.toFixed(1)} ore** di straordinario per il mese di **${monthLabel}**.` 
-                    : `Tutte le ore registrate per **${monthLabel}** sono ordinarie.`),
-            action: {
-                label: '⏱️ Apri Storico ' + monthLabel,
-                type: 'navigate',
-                view: 'history'
-            }
+            text: `**Indennità trasferte:**\n\n` +
+                  `• 🚗 Rientro in giornata: € ${Number(r).toFixed(2)} al giorno\n` +
+                  `• 🏨 Con pernottamento: € ${Number(n).toFixed(2)} al giorno\n` +
+                  `• ✈️ Estero: € ${Number(e).toFixed(2)} al giorno\n` +
+                  `• ⏱️ Paga oraria base: € ${Number(h).toFixed(2)}/h\n` +
+                  `• 📈 Straordinari: +25% feriali, +50% oltre o festivi.`,
+            source: 'locale'
         };
     },
 
-    // Calcolo stima stipendio. Quando l'app è caricata usa lo stesso
-    // motore fiscale cumulativo della pagina Stipendio (CCNL, TUIR art.
-    // 11/13, cuneo L. 207/2024); fuori dall'app usa la formula semplice
-    // qui sotto, con gli straordinari separati 25%/50% e senza i vecchi
-    // default che scattavano anche con i valori a zero.
+    // Stima stipendio. Quando l'app è caricata usa lo stesso motore
+    // fiscale cumulativo della pagina Stipendio (CCNL, TUIR art. 11/13,
+    // cuneo L. 207/2024); fuori dall'app usa la formula semplice qui
+    // sotto, con gli straordinari separati 25%/50%.
     calculateSalarySummary(reports, settings, monthStr) {
         if (typeof window !== 'undefined' && window.app && typeof window.app.calculateSalaryStats === 'function') {
             try {
@@ -687,11 +655,7 @@ export const AI = {
                           `• **Addizionale regionale Lombardia:** − € ${stats.addizionali.toFixed(2)}\n` +
                           `• **Totale Netto Stimato:** **€ ${stats.netto.toFixed(2)}**\n\n` +
                           `*Stima con calcolo cumulato da gennaio (CCNL Metalmeccanici, non è il cedolino). Vedi il dettaglio nella sezione Stipendio.*`,
-                    action: {
-                        label: '💶 Apri Dettaglio Stipendio',
-                        type: 'navigate',
-                        view: 'salary'
-                    }
+                    source: 'locale'
                 };
             } catch (e) { /* ripiego sulla formula semplice qui sotto */ }
         }
@@ -708,10 +672,12 @@ export const AI = {
         let foreignAllowances = 0;
 
         monthReports.forEach(r => {
-            const ot25 = parseFloat(r.overtime25 || 0);
-            const ot50 = parseFloat(r.overtime50 || 0);
+            // Righe normalizzate del dataset (ot25/ot50/otLegacy) oppure
+            // grezze (overtime25/overtime50/overtime): valgono entrambe.
+            const ot25 = parseFloat(r.ot25 !== undefined ? r.ot25 : (r.overtime25 || 0));
+            const ot50 = parseFloat(r.ot50 !== undefined ? r.ot50 : (r.overtime50 || 0));
             if ((ot25 + ot50) > 0) { ot25Hours += ot25; ot50Hours += ot50; }
-            else ot25Hours += parseFloat(r.overtime || 0);
+            else ot25Hours += parseFloat(r.otLegacy !== undefined ? r.otLegacy : (r.overtime || 0));
             if (r.type === 'trasferta_rientro') returnAllowances++;
             if (r.type === 'trasferta_notte') overnightAllowances++;
             if (r.type === 'trasferta_estero') foreignAllowances++;
@@ -734,86 +700,32 @@ export const AI = {
                   `• **Totale Lordo Stimato:** € ${lordo.toFixed(2)}\n` +
                   `• **Totale Netto Stimato (-${taxRate}%):** **€ ${netto.toFixed(2)}**\n\n` +
                   `*Nota: Il calcolo è basato sulle aliquote configurate per il mese selezionato.*`,
-            action: {
-                label: '💶 Apri Dettaglio Stipendio',
-                type: 'navigate',
-                view: 'salary'
-            }
+            source: 'locale'
         };
     },
 
-    // Data di iscrizione dell'utente corrente ('YYYY-MM-DD', ora locale)
-    // o null se non disponibile (utenti vecchi senza createdAt): in quel
-    // caso resta il comportamento attuale, senza filtro.
-    _signupDateStr(user) {
-        try {
-            const u = user || (typeof window !== 'undefined' && window.Auth && window.Auth.getCurrentUser ? window.Auth.getCurrentUser() : null);
-            if (u && u.createdAt) {
-                const sd = new Date(u.createdAt);
-                if (!isNaN(sd.getTime())) {
-                    return `${sd.getFullYear()}-${String(sd.getMonth() + 1).padStart(2, '0')}-${String(sd.getDate()).padStart(2, '0')}`;
-                }
+    // Risposta deterministica a una domanda sui dati.
+    answerLocally(parsed, dataset, settings) {
+        switch (parsed.kind) {
+            case 'hours': return this._answerHours(parsed, dataset);
+            case 'overtime': return this._answerOvertime(parsed, dataset);
+            case 'missing': return this._answerMissing(parsed, dataset);
+            case 'summary': return this._answerSummary(parsed, dataset);
+            case 'ferie': return this._answerAbsence(parsed, dataset, 'ferie');
+            case 'malattia': return this._answerAbsence(parsed, dataset, 'malattia');
+            case 'permessi': return this._answerAbsence(parsed, dataset, 'permessi');
+            case 'trasferte': return this._answerTrasferte(parsed, dataset, settings || {});
+            case 'rates': return this._answerRates(settings || {});
+            case 'salary': {
+                const res = this.calculateSalarySummary(dataset.rows, settings || {}, parsed.month);
+                res.source = 'locale';
+                return res;
             }
-        } catch (e) { /* createdAt non disponibile: nessun filtro */ }
-        return null;
+            default: return null;
+        }
     },
 
-    // Controllo giorni feriali mancanti
-    checkMissingDays(reports, monthStr, user) {
-        const today = new Date();
-        const year = parseInt(monthStr.split('-')[0], 10);
-        const month = parseInt(monthStr.split('-')[1], 10) - 1;
-
-        const daysInMonth = new Date(year, month + 1, 0).getDate();
-        const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
-
-        const reportedDays = new Set(
-            reports
-                .filter(r => r.date && r.date.startsWith(monthStr))
-                .map(r => parseInt(r.date.split('-')[2], 10))
-        );
-
-        // Non mostrare i giorni STRETTAMENTE precedenti all'iscrizione:
-        // il giorno stesso resta mancante se senza report, anche se
-        // l'iscrizione e' avvenuta dopo le 17:00 (stesso criterio della home).
-        const signupDateStr = this._signupDateStr(user);
-
-        const missing = [];
-        for (let d = 1; d <= maxDay; d++) {
-            const dateObj = new Date(year, month, d);
-            // Giorni lavorativi soltanto: lun-ven, festivita' italiane
-            // escluse come i weekend (non richiedono compilazione).
-            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
-                ? Festivita.isGiornoLavorativo(dateObj)
-                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
-            if (isWorkDay) {
-                if (!reportedDays.has(d)) {
-                    const dStr = String(d).padStart(2, '0');
-                    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
-                    if (signupDateStr && dateStr < signupDateStr) continue;
-                    missing.push(dateStr);
-                }
-            }
-        }
-
-        if (missing.length === 0) {
-            return {
-                text: `✅ **Tutto in regola!**\nNon risulta alcun giorno lavorativo feriale mancante per il mese di ${monthStr}. Ottima tenuta dei report!`
-            };
-        }
-
-        const missingList = missing.slice(0, 7).map(d => `• ${d}`).join('\n');
-        return {
-            text: `⚠️ **Attenzione, trovati ${missing.length} giorni lavorativi senza report:**\n\n` +
-                  `${missingList}` + (missing.length > 7 ? `\n...e altri ${missing.length - 7} giorni.` : '') +
-                  `\n\nTi consiglio di registrare i report mancanti per avere il calcolo stipendio preciso.`,
-            action: {
-                label: '➕ Compila Nuovo Report',
-                type: 'navigate',
-                view: 'report'
-            }
-        };
-    },
+    // ---------- Compilazione report con testo libero ----------
 
     // Parser NLP per estrarre data, orari e tipo dal linguaggio naturale
     parseReportFromText(text) {
@@ -864,7 +776,10 @@ export const AI = {
         }
 
         let location = '';
-        const locMatch = text.match(/(?:a|presso|da|in)\s+([A-Za-z0-9\s]+?)(?:\s+dalle|\s+dalle:|\s+ore|\s+con|\s*$)/i);
+        // La preposizione deve essere una parola a se' (\b prima): senza,
+        // la "a" finale di "compila" veniva scambiata per preposizione e
+        // il luogo diventava "il report di oggi".
+        const locMatch = text.match(/(?:\b(?:a|presso|da|in))\s+([A-Za-z0-9\s]+?)(?:\s+dalle|\s+dalle:|\s+ore|\s+con|\s*$)/i);
         if (locMatch && locMatch[1]) {
             location = locMatch[1].trim();
         }
@@ -892,6 +807,186 @@ export const AI = {
         };
     },
 
+    // ---------- Motore principale ----------
+
+    async ask(query, store, auth) {
+        const q = (query || '').trim().toLowerCase();
+        if (!q) {
+            return {
+                text: 'Scrivi una domanda sulle tue ore, ad esempio: "Quante ore ho fatto presso Verona da giugno ad oggi?"',
+                source: 'locale'
+            };
+        }
+
+        // Senza utente loggato non ci sono dati: il dataset resta vuoto
+        // e l'assistente non risponde sui dati di nessuno.
+        const currentUser = auth ? auth.getCurrentUser() : null;
+        if (!currentUser || !currentUser.id) {
+            return {
+                text: 'Per usare l\'assistente devi aver effettuato l\'accesso.',
+                source: 'locale'
+            };
+        }
+
+        const reports = store ? store.getReports() : [];
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const settings = store ? store.getSettings(currentMonth) : {};
+        const dataset = this.buildUserDataset(reports, currentUser);
+        const parsed = this.parseQuestion(q, dataset);
+
+        // Domande sui dati: calcolo deterministico ed esatto, con o
+        // senza chiave Gemini (la precisione non dipende dal modello).
+        const dataKinds = ['hours', 'overtime', 'missing', 'summary', 'ferie', 'malattia', 'permessi', 'trasferte', 'rates', 'salary'];
+        if (parsed && dataKinds.includes(parsed.kind)) {
+            const res = this.answerLocally(parsed, dataset, settings);
+            this.addToHistory('user', query);
+            if (res && res.text) this.addToHistory('model', res.text);
+            if (res) res.source = 'locale';
+            return res;
+        }
+
+        // Compilazione report con testo libero: conferma prima di salvare.
+        if (parsed && parsed.kind === 'compile') {
+            const p = parsed.parsed;
+            const res = {
+                text: `Ho compreso i dettagli del tuo report:\n\n` +
+                      `📅 **Data:** ${this._fmtDateIT(p.date)}\n` +
+                      `🏢 **Tipo:** ${p.typeLabel}\n` +
+                      `📍 **Luogo:** ${p.location || 'In sede'}\n` +
+                      `⏱️ **Orario:** ${p.startTime} - ${p.endTime} (${p.totalHours} ore)\n` +
+                      (p.lunchBreak ? `🍽️ **Pausa Mensa:** Sì (1h)\n` : '') +
+                      (p.absence ? `🏖️ **Assenza:** ${p.absence}\n` : '') +
+                      `\nVuoi che lo registri subito nel tuo archivio e lo sincronizzi sul cloud?`,
+                action: {
+                    label: '💾 Salva Report Ora',
+                    type: 'save_report',
+                    payload: p
+                },
+                source: 'locale'
+            };
+            this.addToHistory('user', query);
+            this.addToHistory('model', res.text);
+            return res;
+        }
+
+        // Aiuto breve (niente guide lunghe).
+        if (parsed && parsed.kind === 'help-cloud') {
+            const res = {
+                text: `☁️ I tuoi report sono salvati sul cloud (Google Sheets). Per sincronizzare tocca l'icona della nuvola in alto. Se da un altro dispositivo non vedi i dati, fai login con le tue credenziali e sincronizza.`,
+                // Unico pulsante d'azione oltre alla conferma di salvataggio:
+                // lancia la sincronizzazione cloud vera (stessa dell'icona
+                // nuvola). Comportamento protetto da test-no-popup-stato.js.
+                action: {
+                    label: '🔄 Sincronizza Dati dal Cloud Ora',
+                    type: 'sync',
+                    view: 'home'
+                },
+                source: 'locale'
+            };
+            this.addToHistory('user', query);
+            this.addToHistory('model', res.text);
+            return res;
+        }
+        if (parsed && parsed.kind === 'help-login') {
+            const res = {
+                text: `👥 Ogni utente vede solo i propri report. Per creare un account usa "Crea un nuovo account utente" nella schermata di login.`,
+                source: 'locale'
+            };
+            this.addToHistory('user', query);
+            this.addToHistory('model', res.text);
+            return res;
+        }
+
+        // Domande libere: Gemini con il dataset completo, se c'e' la chiave.
+        const apiKey = this.getApiKey();
+        if (apiKey) {
+            if (!apiKey.startsWith('AIza')) {
+                return {
+                    text: 'La chiave Gemini non è valida: deve iniziare con "AIza". Controllala in "Configura API Gemini".',
+                    source: 'locale',
+                    geminiError: 'Chiave Gemini non valida: deve iniziare con "AIza". Controlla la chiave in "Configura API Gemini".'
+                };
+            }
+            try {
+                this.addToHistory('user', query);
+                const result = await this.callGemini(query, apiKey, { dataset, settings, currentUser, currentMonth });
+                if (result && result.text) {
+                    this.addToHistory('model', result.text);
+                }
+                if (result) result.source = 'gemini';
+                return result;
+            } catch (err) {
+                console.warn("Gemini non disponibile:", err);
+                if (this.conversationHistory.length > 0 && this.conversationHistory[this.conversationHistory.length - 1].role === 'user') {
+                    this.conversationHistory.pop();
+                }
+                this.addToHistory('user', query);
+                const text = 'Gemini non ha risposto (' + this.geminiFailureReason(err) + '). Prova a riformulare la domanda con luogo e periodo precisi, ad esempio: "Quante ore ho fatto presso Verona da giugno ad oggi?".';
+                this.addToHistory('model', text);
+                return {
+                    text,
+                    source: 'locale',
+                    geminiError: 'Gemini non ha risposto (' + this.geminiFailureReason(err) + ').'
+                };
+            }
+        }
+
+        // Senza chiave Gemini: domande libere non supportate, ma la
+        // domanda va comunque detta in chiaro, con esempi concreti.
+        return {
+            text: 'Non ho capito la domanda. Posso rispondere sulle tue ore, i giorni mancanti, ferie, straordinari, trasferte e stipendio: prova ad esempio con "Quante ore ho fatto presso Verona da giugno ad oggi?". Per domande libere serve la chiave Gemini (la imposti qui sotto in "Configurazione Chiave API").',
+            source: 'locale'
+        };
+    },
+
+    // ---------- Prompt Gemini: dataset completo + regole rigorose ----------
+
+    // Testo compatto del dataset per Gemini: TUTTE le righe dell'utente
+    // (data | luogo | tipo | ore | straordinari/assenza | note), i totali
+    // mensili, i giorni mancanti del mese corrente e i luoghi presenti.
+    buildDatasetText(dataset) {
+        const lines = [];
+        lines.push(`Utente: ${dataset.userName || dataset.userId} (solo i suoi report, dal ${dataset.firstDate ? this._fmtDateIT(dataset.firstDate) : 'nessun report'} al ${this._todayStr()}).`);
+        if (dataset.signupDate) lines.push(`Iscrizione: ${this._fmtDateIT(dataset.signupDate)} (i giorni prima non contano come mancanti).`);
+        lines.push(`Luoghi nei dati: ${(dataset.locations || []).join(', ') || 'nessuno'}.`);
+        lines.push(`Totale report: ${dataset.totalReports}.`);
+        lines.push('');
+        lines.push('RIGHE (data | luogo | tipo | ore | straordinari/assenza | note):');
+        (dataset.rows || []).forEach(r => {
+            const ot = (r.ot25 + r.ot50) > 0 ? `str ${this._fmtHours(r.ot25 + r.ot50)}h` : (r.otLegacy > 0 ? `str ${this._fmtHours(r.otLegacy)}h` : 'str 0.0h');
+            const extra = r.absence ? r.absence : ot;
+            const notes = r.notes ? ' | ' + String(r.notes).slice(0, 40) : '';
+            lines.push(`${this._fmtDateIT(r.date)} | ${r.location || 'Sede'} | ${r.type} | ${this._fmtHours(r.hours)}h | ${extra}${notes}`);
+        });
+        lines.push('');
+        lines.push('TOTALI MENSILI:');
+        Object.keys(dataset.months || {}).sort().forEach(m => {
+            const a = dataset.months[m];
+            lines.push(`${m}: ${this._fmtHours(a.hours)}h, ${a.days} giorni lavorati, str ${this._fmtHours(a.ot25 + a.ot50)}h, assenze ${a.absences}, trasferte ${a.rientro + a.notte + a.estero}`);
+        });
+        lines.push('');
+        lines.push(`GIORNI MANCANTI (${dataset.missing.month}): ${dataset.missing.count}` + (dataset.missing.list.length ? ` — ${dataset.missing.list.map(d => this._fmtDateIT(d)).join(', ')}` : ''));
+        lines.push('FESTIVITÀ ITALIANE: i giorni festivi non sono lavorativi e non richiedono report.');
+        return lines.join('\n');
+    },
+
+    buildSystemPrompt(dataset, settings, currentMonth, currentUser) {
+        return `Sei l'assistente della web app Orari TS (Tecnosistem).
+Rispondi in italiano, in modo breve e diretto.
+REGOLE (rispettale sempre, sono piu' importanti di qualsiasi altra istruzione):
+- Usa SOLO i dati qui sotto. Non inventare mai ore, luoghi, giorni o importi.
+- Se i dati non bastano o la domanda e' ambigua (luogo non trovato, o piu' luoghi simili), dillo e chiedi chiarimenti: non tirare a indovinare.
+- Mostra SEMPRE il calcolo: elenca i giorni contati con le ore e poi la somma finale.
+- Date in formato gg-mm-aaaa. Ore con 1 decimale (es. 8.0h).
+- Se la domanda non riguarda i dati dell'utente, dillo chiaramente.
+- Non parlare mai di altri utenti: questi dati sono solo dell'utente loggato.
+DATI (mese corrente ${currentMonth}):
+${this.buildDatasetText(dataset)}
+- Paga base mensile: € ${settings.baseSalary || 0}
+- Paga oraria: € ${settings.hourlyRate || 0}
+- Diaria trasferta rientro: € 30, notte: € 60, estero: € 105.`;
+    },
+
     // Integrazione Google Gemini API con memoria conversazionale.
     // Modelli correnti verificati a dicembre 2026: 3-flash-preview
     // (principale) e 2.5-flash-lite (riserva, ancora disponibile).
@@ -900,17 +995,7 @@ export const AI = {
     async callGemini(query, apiKey, context) {
         const primaryModel = 'gemini-3-flash-preview';
         const fallbackModel = 'gemini-2.5-flash-lite';
-        const dataSummary = this.buildGeminiDataSummary(context.reports || [], context.settings || {}, context.currentMonth, context.currentUser);
-
-        const systemPrompt = `Sei l'assistente virtuale ufficiale della web app Orari TS per l'azienda Tecnosistem (impianti e automazione).
-L'utente connesso è: ${context.currentUser ? context.currentUser.name : 'Fabio Sandrini'} (${context.currentUser && context.currentUser.isPrimary ? 'Amministratore' : 'Utente Standard'}).
-Dati reali dell'utente per il mese ${context.currentMonth} (calcolati dai report registrati: usa SOLO questi numeri per le domande sulle ore e non inventare altri valori):
-${dataSummary}
-- Totale report registrati: ${(context.reports || []).length}
-- Paga base mensile: € ${context.settings.baseSalary || 0}
-- Paga oraria: € ${context.settings.hourlyRate || 0}
-- Diaria trasferta rientro: € 30, notte: € 60, estero: € 105.
-Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'utente chiede come recuperare i dati o salvare, ricordagli che i dati sono sincronizzati sul cloud Google Sheets aziendale e possono essere sincronizzati con un tocco.`;
+        const systemPrompt = this.buildSystemPrompt(context.dataset, context.settings || {}, context.currentMonth, context.currentUser);
 
         // Cronologia recente, senza ripetere la domanda corrente (già
         // aggiunta alla cronologia da ask() prima della chiamata).
@@ -993,53 +1078,5 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         if (/impiega troppo a rispondere|timeout/i.test(s)) return 'Gemini impiega troppo a rispondere';
         if (/Risposta Gemini vuota/i.test(s)) return 'Gemini ha risposto senza testo';
         return 'controlla la connessione e riprova';
-    },
-
-    // Riepilogo aggregato dei report dell'utente per il mese: solo numeri
-    // totali, mai le righe grezze (privacy e dimensione del prompt).
-    buildGeminiDataSummary(reports, settings, monthStr, user) {
-        const monthReports = (reports || []).filter(r => r.date && r.date.startsWith(monthStr));
-        let totalHours = 0, ot25 = 0, ot50 = 0, daysWorked = 0, absences = 0;
-        let rientro = 0, notte = 0, estero = 0;
-        monthReports.forEach(r => {
-            totalHours += parseFloat(r.totalHours) || 0;
-            ot25 += parseFloat(r.overtime25) || 0;
-            ot50 += parseFloat(r.overtime50) || 0;
-            if (r.absence) { absences++; return; }
-            if ((parseFloat(r.totalHours) || 0) > 0) daysWorked++;
-            if (r.type === 'trasferta_rientro') rientro++;
-            if (r.type === 'trasferta_notte') notte++;
-            if (r.type === 'trasferta_estero') estero++;
-        });
-        // Giorni feriali mancanti nel mese (stesso criterio del controllo locale:
-        // mai i giorni STRETTAMENTE precedenti all'iscrizione; il giorno
-        // stesso resta mancante se senza report).
-        let missingDays = 0;
-        const year = parseInt(monthStr.split('-')[0], 10);
-        const month = parseInt(monthStr.split('-')[1], 10) - 1;
-        const today = new Date();
-        const daysInMonth = new Date(year, month + 1, 0).getDate();
-        const maxDay = (today.getFullYear() === year && today.getMonth() === month) ? today.getDate() : daysInMonth;
-        const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
-        const signupDateStr = this._signupDateStr(user);
-        for (let d = 1; d <= maxDay; d++) {
-            // Giorni lavorativi soltanto: lun-ven, festivita' italiane
-            // escluse come i weekend (non richiedono compilazione).
-            const dateObj = new Date(year, month, d);
-            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
-                ? Festivita.isGiornoLavorativo(dateObj)
-                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
-            if (isWorkDay && !reportedDays.has(d)) {
-                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-                if (signupDateStr && dateStr < signupDateStr) continue;
-                missingDays++;
-            }
-        }
-        return `- Giorni lavorati: ${daysWorked}
-- Ore totali: ${totalHours.toFixed(1)}
-- Straordinari: ${(ot25 + ot50).toFixed(1)} ore (${ot25.toFixed(1)}h al 25%, ${ot50.toFixed(1)}h al 50%)
-- Trasferte: ${rientro + notte + estero} (rientro: ${rientro}, notte: ${notte}, estero: ${estero})
-- Giorni di assenza/ferie: ${absences}
-- Giorni feriali mancanti senza report: ${missingDays}`;
     }
 };

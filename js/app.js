@@ -3673,22 +3673,10 @@ class App {
                     </button>
                 </div>
 
-                <!-- Chips Domande Rapide -->
-                <div class="ai-chips-scroll" style="display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:10px;">
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come recupero i miei dati dal database?')">☁️ Recupero dati Cloud</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Come funziona l\\'accesso per altri utenti?')">👥 Altri Utenti & Login</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Riepilogo ore questo mese')">📊 Riepilogo ore</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('A quanto ammonta il mio stipendio netto?')">💰 Stima stipendio</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Ci sono giorni lavorativi mancanti?')">⚠️ Giorni mancanti</button>
-                    <button type="button" class="ai-chip" onclick="app.sendAIMessage('Tariffe indennità trasferte')">🚗 Diarie e tariffe</button>
-                </div>
-
                 <!-- Chat Messages Container -->
                 <div id="ai-chat-messages" class="ai-chat-body" style="max-height:360px; min-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:6px 2px; margin-bottom:12px;">
                     <div class="ai-bubble ai-bubble-bot">
-                        Ciao <strong>${userName}</strong>! 👋 Sono il tuo assistente virtuale per Orari TS.<br><br>
-                        Posso analizzare le tue ore lavorate, calcolare gli straordinari e lo stipendio, verificare se mancano giorni o compilare un report con testo libero!<br><br>
-                        <em>Tocca uno dei suggerimenti in alto o scrivi una domanda qui sotto:</em>
+                        Ciao <strong>${userName}</strong>! Chiedimi le tue ore, i giorni mancanti o lo stipendio.
                     </div>
                 </div>
 
@@ -3809,10 +3797,13 @@ class App {
     }
 
     async handleAIAction(action) {
-        if (action.type === 'navigate') {
-            this.closeAIAssistant();
-            this.navigate(action.view);
-        } else if (action.type === 'save_report') {
+        // Azioni dell'AI: solo due. La conferma di salvataggio di un
+        // report compilato con testo libero (serve il tocco dell'utente
+        // prima di scrivere) e la sincronizzazione cloud (stessa
+        // dell'icona nuvola, silenziosa: niente toast, l'icona mostra
+        // lo spinner e la spunta a sync riuscita). Niente navigazioni
+        // automatiche dalle risposte.
+        if (action.type === 'save_report') {
             const report = {
                 ...action.payload,
                 id: Date.now().toString(),
@@ -3824,21 +3815,8 @@ class App {
             this.navigate('history');
             this.sync();
         } else if (action.type === 'sync') {
-            // Pulsante AI "Sincronizza Dati dal Cloud Ora": lancia la
-            // sincronizzazione cloud vera (stessa di icona nuvola).
-            // Silenzioso: niente toast, l'icona cloud mostra lo spinner
-            // durante la sync e la spunta a sync riuscita.
             this.closeAIAssistant();
             this.sync();
-        } else if (action.type === 'user_menu') {
-            // Pulsante AI "Apri Menu Profilo": apre il menu profilo; se
-            // non c'è un utente loggato, porta alla schermata di accesso.
-            this.closeAIAssistant();
-            if (Auth.getCurrentUser()) {
-                this.toggleUserMenu();
-            } else {
-                this.navigate('login');
-            }
         }
     }
 
