@@ -1493,15 +1493,19 @@ html, body {
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     animation: tricolore-sweep 4.2s linear infinite;
-    /* Titolo piu' vicino al sottotitolo (11 dic 2026, richiesta Fabio):
-       l'h1 non aveva line-height e l'interlinea di default lasciava
-       troppo stacco da "THE ITALIAN JOB". Solo home, solo testata. */
-    line-height: 1;
-    margin-bottom: 2px;
+    /* Titolo quasi attaccato al sottotitolo (11 dic 2026, richiesta Fabio):
+       cafc3ae (line-height:1 + margin-bottom:2px) lasciava ancora ~7-10px
+       di stacco visivo. Interlinea 0.9 + margine -1px: il titolo e' tutto
+       maiuscole senza discendenti, niente viene tagliato. Solo home,
+       solo testata. Stacco visivo stimato ~2-3px (desktop) / ~2px (iPhone). */
+    line-height: 0.9;
+    margin-bottom: -1px;
 }
 
 .view-home .logo-area .subtitle {
-    line-height: 1;
+    /* Anche il sottotitolo e' senza discendenti ("The Italian Job"):
+       interlinea 0.9 avvicina le maiuscole alla riga del titolo. */
+    line-height: 0.9;
 }
 
 @media (prefers-reduced-motion: reduce) {
