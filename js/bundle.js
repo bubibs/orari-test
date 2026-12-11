@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '02ce4f534387'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '8cab3dfc2f47'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -3890,6 +3890,13 @@ const PushReminder = {
         return `${y}-${m}-${day}`;
     },
 
+    // yyyy-MM-dd -> dd-mm-yyyy, solo per il testo visibile della notifica.
+    // Le chiavi interne (confronto report, URL, data) restano yyyy-MM-dd.
+    displayDate(dateStr) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+        return m ? `${m[3]}-${m[2]}-${m[1]}` : (dateStr || '');
+    },
+
     todayMonthStr(date) {
         return this.todayStr(date).slice(0, 7);
     },
@@ -4075,7 +4082,7 @@ const PushReminder = {
     async showNotification(dateStr) {
         const d = dateStr || this.todayStr();
         const title = 'Orari TS — Report di oggi';
-        const body = `Non hai ancora compilato il report di oggi (${d}). Tocca qui per compilarlo.`;
+        const body = `Non hai ancora compilato il report di oggi (${this.displayDate(d)}). Tocca qui per compilarlo.`;
         const url = `index.html?open=report&date=${d}`;
         const options = {
             body,

@@ -16,9 +16,12 @@ const DEFAULT_ICON = 'img/TS.png';
 function notificationPayload(data) {
     const d = (data && typeof data === 'object') ? data : {};
     const date = d.date || new Date().toISOString().slice(0, 10);
+    // La data nel testo visibile e' dd-mm-yyyy; URL e campo date restano yyyy-MM-dd.
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    const displayDate = m ? `${m[3]}-${m[2]}-${m[1]}` : date;
     return {
         title: d.title || 'Orari TS — Report di oggi',
-        body: d.body || `Non hai ancora compilato il report di oggi (${date}). Tocca qui per compilarlo.`,
+        body: d.body || `Non hai ancora compilato il report di oggi (${displayDate}). Tocca qui per compilarlo.`,
         url: d.url || (`index.html?open=report&date=${date}`),
         date
     };

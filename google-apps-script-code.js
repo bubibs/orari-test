@@ -1046,6 +1046,9 @@ function sendDailyReminders() {
     return { success: true, sent: 0, skipped: 'weekend' };
   }
   const todayStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  // Data come la vede l'utente nel testo della notifica: dd-mm-yyyy.
+  // todayStr resta yyyy-MM-dd per confronti, URL e campo date.
+  const todayDisplay = Utilities.formatDate(now, tz, 'dd-MM-yyyy');
 
   // Chi ha gia' compilato il report oggi (per userId o email).
   const done = {};
@@ -1099,7 +1102,7 @@ function sendDailyReminders() {
       endpoint: sub.endpoint,
       keys: sub.keys,
       title: 'Orari TS \u2014 Report di oggi',
-      body: 'Non hai ancora compilato il report di oggi (' + todayStr + '). Tocca qui per compilarlo.',
+      body: 'Non hai ancora compilato il report di oggi (' + todayDisplay + '). Tocca qui per compilarlo.',
       url: 'index.html?open=report&date=' + todayStr,
       date: todayStr
     });
