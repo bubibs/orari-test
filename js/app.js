@@ -561,10 +561,15 @@ class App {
         this.scrollMainToTop();
     }
 
-    // Tocco sul logo: se si e' gia' in home torna in cima, altrimenti va in
-    // home come prima.
+    // Tocco sul logo: comportamento iPhone (11 dic 2026, richiesta Fabio).
+    // Se la pagina e' scesa, il primo tocco riporta in cima RESTANDO nella
+    // pagina corrente (in home e in tutte le altre viste: Report, Storico,
+    // Stipendio, Rubrica, ecc.); solo quando si e' gia' in cima il logo
+    // porta in home come prima. Prima il tocco andava in home anche con la
+    // pagina scesa, e Fabio si ritrovava cambiata pagina invece che in cima.
     onLogoTap() {
-        if (this.currentView === 'home') {
+        const main = document.getElementById('main-content');
+        if (main && main.scrollTop > 10) {
             this.scrollMainToTop();
         } else {
             this.navigate('home');
