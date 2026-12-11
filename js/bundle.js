@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '5dba0145e273'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '49cf18712b71'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -2105,6 +2105,28 @@ const Festivita = (function () {
         return nomeFestivita(data) !== null;
     }
 
+    // Festivita' di un anno: [{ data: 'yyyy-MM-dd', nome }], in ordine
+    // di data. Usata da PDF (righe festivi senza report) e Storico (card
+    // sintetiche dei festivi gia' arrivati): un unico punto per
+    // enumerare i festivi, Pasquetta inclusa.
+    function festiviAnno(anno) {
+        const out = [];
+        for (let i = 0; i < FESTE_FISSE.length; i++) {
+            const f = FESTE_FISSE[i];
+            out.push({
+                data: anno + '-' + String(f[0]).padStart(2, '0') + '-' + String(f[1]).padStart(2, '0'),
+                nome: f[2]
+            });
+        }
+        const pq = pasquetta(anno);
+        out.push({
+            data: pq.getFullYear() + '-' + String(pq.getMonth() + 1).padStart(2, '0') + '-' + String(pq.getDate()).padStart(2, '0'),
+            nome: 'Pasquetta'
+        });
+        out.sort((a, b) => (a.data < b.data ? -1 : (a.data > b.data ? 1 : 0)));
+        return out;
+    }
+
     // Giorno lavorativo = lun-ven e non festivo. E' il criterio unico
     // per i giorni mancanti (home, AI, promemoria 18:00): weekend e
     // festivita' sono trattati allo stesso modo, come giorni in cui
@@ -2122,6 +2144,7 @@ const Festivita = (function () {
         FESTE_FISSE: FESTE_FISSE,
         pasqua: pasqua,
         pasquetta: pasquetta,
+        festiviAnno: festiviAnno,
         isFestivita: isFestivita,
         nomeFestivita: nomeFestivita,
         isGiornoLavorativo: isGiornoLavorativo
@@ -6519,7 +6542,29 @@ class App {
         // Chronological order
         filtered.sort((a, b) => new Date(a.date) - new Date(b.date));
 
-        if (filtered.length === 0) {
+        // --- Festivi del periodo senza report (giorni rossi nel PDF) ---
+        // L'8 dicembre e gli altri festivi devono vedersi nel report
+        // anche senza report compilato: il festivo e' un giorno non
+        // lavorativo e non richiede compilazione, ma nel PDF deve
+        // risultare (es. Immacolata Concezione). Se per un festivo
+        // esiste gia' un report, resta la riga del report (con il
+        // marcatore festivita' gia' previsto): niente duplicati.
+        // I festivi aggiungono 0 ore: i totali non cambiano.
+        const _festiviPeriodo = [];
+        try {
+            if (typeof Festivita !== 'undefined' && Festivita.festiviAnno) {
+                const _annoPeriodo = parseInt(year, 10);
+                const _datesConReport = new Set(filtered.map(r => r.date));
+                const _candidati = scope === 'month'
+                    ? Festivita.festiviAnno(_annoPeriodo).filter(h => h.data.startsWith(selectedValue))
+                    : Festivita.festiviAnno(_annoPeriodo);
+                for (const h of _candidati) {
+                    if (!_datesConReport.has(h.data)) _festiviPeriodo.push(h);
+                }
+            }
+        } catch (e) { /* festivi non disponibili: PDF invariato */ }
+
+        if (filtered.length === 0 && _festiviPeriodo.length === 0) {
             alert(`Nessun report trovato per il periodo: ${title}`);
             return null;
         }
@@ -6574,7 +6619,23 @@ class App {
         let totaleOt50 = 0;
         let totaleAltreAssenze = 0;
 
-        const tableBody = filtered.map(r => {
+        // Righe del PDF: report del periodo + festivi senza report,
+        // in ordine di data. I festivi hanno 0 ore e non toccano i totali.
+        const _righePDF = filtered.map(r => ({ date: r.date, report: r }));
+        for (const h of _festiviPeriodo) _righePDF.push({ date: h.data, festivo: h });
+        _righePDF.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+        const _indiciFestivi = new Set();
+        const tableBody = _righePDF.map((item, _idx) => {
+            // Riga festività (senza report): data, tipo FESTIVITÀ, nome
+            // della festa, 0 ore, nota "Giorno non lavorativo".
+            if (item.festivo) {
+                _indiciFestivi.add(_idx);
+                const h = item.festivo;
+                const dateStr = h.data ? h.data.split('-').reverse().join('/') : '';
+                return [dateStr, 'FESTIVITÀ', h.nome, '', '0.0', '', 'Giorno non lavorativo'];
+            }
+            const r = item.report;
             const dateStr = r.date ? r.date.split('-').reverse().join('/') : '';
             const type = r.type ? r.type.toUpperCase() : '';
             let displayType = type;
@@ -6699,7 +6760,18 @@ class App {
             styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak', valign: 'top' },
             headStyles: { fillColor: [15, 23, 42], textColor: [255, 215, 0], fontStyle: 'bold', fontSize: 8.5 }, // Blu notte + oro, come il sito
             columnStyles: { 6: { cellWidth: 'auto', overflow: 'linebreak' } },
-            alternateRowStyles: { fillColor: [245, 247, 250] }
+            alternateRowStyles: { fillColor: [245, 247, 250] },
+            // Righe festività: sfondo rosso chiarissimo e tipo in rosso
+            // grassetto, come i giorni rossi dell'app (coerente col restyling).
+            didParseCell: (data) => {
+                if (data.section === 'body' && _indiciFestivi.has(data.row.index)) {
+                    data.cell.styles.fillColor = [254, 242, 242];
+                    if (data.column.index === 1) {
+                        data.cell.styles.textColor = [220, 38, 38];
+                        data.cell.styles.fontStyle = 'bold';
+                    }
+                }
+            }
         });
 
         // Totals Calculations
@@ -7143,23 +7215,94 @@ class App {
         `;
     }
 
+    // --- Storico: voci sintetiche per i festivi senza report ---
+    // I festivi (giorni rossi) compaiono nello Storico in automatico una
+    // volta arrivato il giorno (data festivo <= oggi, confronto per data
+    // locale, non orario): i festivi futuri NON compaiono. Se per un
+    // festivo esiste gia' un report, resta la card del report (con il
+    // marcatore 🎉 gia' previsto): niente duplicati. Le voci sintetiche
+    // non sono report: non hanno Modifica/Elimina e non contano in
+    // nessun totale. L'intervallo parte dal 1 gennaio dell'anno del
+    // report piu' vecchio e arriva a oggi.
+    getHistoryItems() {
+        const reports = Store.getReports().slice();
+        if (reports.length === 0) return [];
+        const datesConReport = new Set(reports.map(r => r.date));
+        let minDate = reports[0].date || '';
+        for (const r of reports) {
+            if (r.date && (!minDate || r.date < minDate)) minDate = r.date;
+        }
+        const startYear = parseInt(String(minDate).slice(0, 4), 10) || new Date().getFullYear();
+        const oggi = new Date();
+        const oggiStr = `${oggi.getFullYear()}-${String(oggi.getMonth() + 1).padStart(2, '0')}-${String(oggi.getDate()).padStart(2, '0')}`;
+        const items = reports.slice();
+        try {
+            if (typeof Festivita !== 'undefined' && Festivita.festiviAnno) {
+                for (let anno = startYear; anno <= oggi.getFullYear(); anno++) {
+                    for (const h of Festivita.festiviAnno(anno)) {
+                        if (h.data <= oggiStr && !datesConReport.has(h.data)) {
+                            items.push({ _festivita: true, date: h.data, nomeFestivita: h.nome });
+                        }
+                    }
+                }
+            }
+        } catch (e) { /* festivi non disponibili: solo report */ }
+        items.sort((a, b) => new Date(b.date) - new Date(a.date));
+        return items;
+    }
+
+    // Card sintetica per un festivo senza report: stesso stile delle card
+    // report, riconoscibile come festività (nome della festa, data,
+    // "giorno non lavorativo", zero ore). Niente Modifica/Elimina:
+    // non è un report e non si può cancellare né modificare.
+    renderHolidayCard(item) {
+        let dateDisplay = item.date;
+        if (item.date && item.date.includes('-')) {
+            const parts = item.date.split('-');
+            if (parts.length === 3) {
+                dateDisplay = `${parts[2]}/${parts[1]}/${parts[0]}`;
+            }
+        }
+        return `
+            <div class="card" style="border-left: 4px solid #ef4444;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <strong class="text-gold" style="font-size:1.1rem;">${dateDisplay}</strong>
+                        <span style="color:#f87171; font-size:0.8rem; font-weight:600;">🎉 ${item.nomeFestivita}</span>
+                    </div>
+                    <span class="badge badge-festivita">FESTIVITÀ</span>
+                </div>
+
+                <div style="font-weight:600; font-size:1rem; margin-bottom:4px; color:#f87171;">
+                    ${item.nomeFestivita}
+                </div>
+
+                <div style="font-size:0.9rem; color:#aaa;">
+                    Giorno non lavorativo &nbsp;|&nbsp; Ore: <strong>0.0</strong>
+                </div>
+                <div style="font-size:0.85rem; color:#888; margin-top:5px; font-style:italic;">Il report non è obbligatorio.</div>
+            </div>
+        `;
+    }
+
     renderHistory() {
         const container = document.getElementById('history-list');
         const paginationState = this.getPaginationState();
         const currentPage = paginationState.currentPage;
         const pageSize = paginationState.pageSize;
 
-        // SORT REPORTS: Most recent first
-        const reports = Store.getReports().sort((a, b) => new Date(b.date) - new Date(a.date));
+        // Report + festivi senza report (giorni rossi gia' arrivati),
+        // in ordine di data (piu' recenti prima).
+        const items = this.getHistoryItems();
 
-        if (reports.length === 0) {
+        if (items.length === 0) {
             container.innerHTML = '<p class="text-center text-muted">Nessun report.</p>';
             this.savePaginationState({ currentPage: 1, pageSize });
             return;
         }
 
         // Reset pagination if it exceeds available items
-        const totalPages = Math.ceil(reports.length / pageSize);
+        const totalPages = Math.ceil(items.length / pageSize);
         if (currentPage > totalPages) {
             paginationState.currentPage = totalPages;
             this.savePaginationState(paginationState);
@@ -7167,9 +7310,9 @@ class App {
 
         // Paginate
         const startIndex = (currentPage - 1) * pageSize;
-        const paginatedReports = reports.slice(startIndex, startIndex + pageSize);
+        const paginatedItems = items.slice(startIndex, startIndex + pageSize);
 
-        container.innerHTML = paginatedReports.map(r => this.renderReportCard(r)).join('');
+        container.innerHTML = paginatedItems.map(it => it._festivita ? this.renderHolidayCard(it) : this.renderReportCard(it)).join('');
 
         // Add pagination controls if needed
         const paginationControls = document.getElementById('pagination-controls');
@@ -7228,8 +7371,8 @@ class App {
 
     nextPage() {
         const paginationState = this.getPaginationState();
-        const reports = Store.getReports().sort((a, b) => new Date(b.date) - new Date(a.date));
-        const totalPages = Math.ceil(reports.length / paginationState.pageSize);
+        const items = this.getHistoryItems();
+        const totalPages = Math.ceil(items.length / paginationState.pageSize);
         if (paginationState.currentPage < totalPages) {
             paginationState.currentPage++;
             this.savePaginationState(paginationState);
@@ -7239,8 +7382,8 @@ class App {
 
     goToPage(page) {
         const paginationState = this.getPaginationState();
-        const reports = Store.getReports().sort((a, b) => new Date(b.date) - new Date(a.date));
-        const totalPages = Math.ceil(reports.length / paginationState.pageSize);
+        const items = this.getHistoryItems();
+        const totalPages = Math.ceil(items.length / paginationState.pageSize);
         if (page >= 1 && page <= totalPages) {
             paginationState.currentPage = page;
             this.savePaginationState(paginationState);

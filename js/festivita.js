@@ -85,6 +85,28 @@ const Festivita = (function () {
         return nomeFestivita(data) !== null;
     }
 
+    // Festivita' di un anno: [{ data: 'yyyy-MM-dd', nome }], in ordine
+    // di data. Usata da PDF (righe festivi senza report) e Storico (card
+    // sintetiche dei festivi gia' arrivati): un unico punto per
+    // enumerare i festivi, Pasquetta inclusa.
+    function festiviAnno(anno) {
+        const out = [];
+        for (let i = 0; i < FESTE_FISSE.length; i++) {
+            const f = FESTE_FISSE[i];
+            out.push({
+                data: anno + '-' + String(f[0]).padStart(2, '0') + '-' + String(f[1]).padStart(2, '0'),
+                nome: f[2]
+            });
+        }
+        const pq = pasquetta(anno);
+        out.push({
+            data: pq.getFullYear() + '-' + String(pq.getMonth() + 1).padStart(2, '0') + '-' + String(pq.getDate()).padStart(2, '0'),
+            nome: 'Pasquetta'
+        });
+        out.sort((a, b) => (a.data < b.data ? -1 : (a.data > b.data ? 1 : 0)));
+        return out;
+    }
+
     // Giorno lavorativo = lun-ven e non festivo. E' il criterio unico
     // per i giorni mancanti (home, AI, promemoria 18:00): weekend e
     // festivita' sono trattati allo stesso modo, come giorni in cui
@@ -102,6 +124,7 @@ const Festivita = (function () {
         FESTE_FISSE: FESTE_FISSE,
         pasqua: pasqua,
         pasquetta: pasquetta,
+        festiviAnno: festiviAnno,
         isFestivita: isFestivita,
         nomeFestivita: nomeFestivita,
         isGiornoLavorativo: isGiornoLavorativo

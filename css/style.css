@@ -524,6 +524,14 @@ input[type="month"] {
     border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
+/* Giorno rosso (festività italiana senza report): stesso rosso dei
+   marcatori festività, come i giorni rossi dell'app. */
+.badge-festivita {
+    background: rgba(239, 68, 68, 0.15);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
 /* Contact Person Highlight */
 .contact-highlight {
     color: var(--primary);
