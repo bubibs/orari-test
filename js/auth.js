@@ -580,7 +580,7 @@ export const Auth = {
     // Autenticazione con Account Google
     async loginWithGoogle(googleData) {
         if (!googleData || !googleData.email) {
-            return { success: false, error: 'Dati account Google mancanti o non validi.' };
+            return { success: false, error: 'Non sono riuscito a leggere i dati del tuo account Google. Riprova tra poco.' };
         }
 
         const emailClean = googleData.email.trim().toLowerCase();
@@ -697,7 +697,7 @@ export const Auth = {
         }
 
         if (!user) {
-            return { success: false, error: 'Nessun account trovato associato a questa email o username.' };
+            return { success: false, error: 'Non trovo nessun account con questa email o username. Controlla di averlo scritto bene.' };
         }
 
         // Genera codice numerico casuale a 6 cifre
@@ -746,7 +746,7 @@ export const Auth = {
         );
 
         if (!user) {
-            return { success: false, error: 'Account utente non trovato.' };
+            return { success: false, error: 'Non trovo questo account. Controlla username o email e riprova.' };
         }
 
         const reqList = this.getPendingResetRequests();
@@ -833,7 +833,7 @@ export const Auth = {
         }
 
         if (!user) {
-            return { success: false, error: 'Account non trovato.' };
+            return { success: false, error: 'Non trovo questo account.' };
         }
 
         const newHash = await this.hashPassword(newPassword);
@@ -864,7 +864,7 @@ export const Auth = {
         );
 
         if (!user) {
-            return { success: false, error: 'Account non trovato.' };
+            return { success: false, error: 'Non trovo questo account.' };
         }
 
         // Verifica password corrente
@@ -896,7 +896,7 @@ export const Auth = {
         let users = this.getUsers();
         const target = users.find(u => u.id === userId);
         if (!target) {
-            return { success: false, error: 'Utente non trovato.' };
+            return { success: false, error: 'Non trovo questo utente.' };
         }
         if (target.isPrimary) {
             return { success: false, error: 'Non è possibile eliminare l\'utente principale.' };
@@ -912,11 +912,11 @@ export const Auth = {
                 // "User not found" significa che non era gia' sul cloud: la rimozione locale e' sufficiente
                 if (!cloudResult.success && cloudResult.error !== 'User not found') {
                     console.warn('Cancellazione utente fallita su cloud:', cloudResult.error);
-                    return { success: false, error: cloudResult.error || 'Errore cancellazione su cloud' };
+                    return { success: false, error: cloudResult.error || 'Non sono riuscito a eliminare l\u2019utente dal cloud. Riprova tra poco.' };
                 }
             } catch (err) {
                 console.warn('Errore cancellazione utente su cloud:', err);
-                return { success: false, error: 'Errore comunicazione con cloud' };
+                return { success: false, error: 'Non riesco a parlare con il cloud. Controlla la connessione e riprova.' };
             }
         }
 
@@ -931,12 +931,12 @@ export const Auth = {
     // Modifica password utente corrente
     async changePassword(currentPassword, newPassword) {
         const current = this.getCurrentUser();
-        if (!current) return { success: false, error: 'Nessun utente connesso.' };
-        if (!newPassword || newPassword.length < 3) return { success: false, error: 'Nuova password troppo corta.' };
+        if (!current) return { success: false, error: 'Nessun utente collegato. Accedi di nuovo.' };
+        if (!newPassword || newPassword.length < 3) return { success: false, error: 'La nuova password deve avere almeno 3 caratteri.' };
 
         const users = this.getUsers();
         const user = users.find(u => u.id === current.id);
-        if (!user) return { success: false, error: 'Utente non trovato.' };
+        if (!user) return { success: false, error: 'Non trovo questo utente.' };
 
         const currHash = await this.hashPassword(currentPassword);
         if (user.passwordHash !== currHash) {
@@ -1042,7 +1042,7 @@ export const Auth = {
         const users = this.getUsers();
         const primaryUser = users.find(u => u.isPrimary);
         if (!primaryUser) {
-            return { success: false, error: 'Nessun utente principale trovato.' };
+            return { success: false, error: 'Non trovo l\u2019utente principale. Controlla la connessione e riprova.' };
         }
 
         let syncedCount = 0;
@@ -1069,7 +1069,7 @@ export const Auth = {
                     syncedCount++;
                 } else {
                     errorCount++;
-                    errors.push({ userId: user.id, error: result?.error || 'Unknown error' });
+                    errors.push({ userId: user.id, error: result?.error || 'Non sono riuscito a sincronizzare questo utente. Riprova tra poco.' });
                 }
             } catch (e) {
                 errorCount++;

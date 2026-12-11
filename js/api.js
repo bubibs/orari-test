@@ -45,6 +45,19 @@ export const API = {
         }
     },
 
+    // Traduce un errore tecnico (di rete, del server o del backend) in un
+    // messaggio leggibile: cosa è successo + cosa fare, senza codici né
+    // tecnicismi. La forma resta { success:false, error } come prima.
+    _humanError(raw) {
+        const s = String(raw || '');
+        if (!s) return 'Il cloud non ha risposto come previsto. Riprova tra poco.';
+        if (/Unknown action/i.test(s)) return 'Il servizio cloud non è aggiornato per questa funzione. Riprova tra poco: se continua, avvisa l\u2019amministratore.';
+        if (/AbortError|timeout/i.test(s)) return 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova.';
+        if (/Failed to fetch|NetworkError|Network request failed|Load failed|ERR_/i.test(s)) return 'Non riesco a raggiungere il cloud. Controlla la connessione internet e riprova.';
+        if (/HTTP \d+|Server \d+|status \d+/i.test(s)) return 'Il cloud non risponde al momento. Riprova tra poco.';
+        return s;
+    },
+
     async _post(action, data) {
         try {
             const user = window.Auth ? window.Auth.getCurrentUser() : null;
@@ -62,7 +75,10 @@ export const API = {
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
-            if (!response.ok) return { success: false, error: 'Server ' + response.status };
+            if (!response.ok) {
+                console.warn(action + ' HTTP ' + response.status);
+                return { success: false, error: 'Il cloud non risponde al momento. Riprova tra poco.' };
+            }
 
             // Apps Script risponde 200 anche in caso di errore: il vero esito e' nel body JSON
             let result = null;
@@ -72,12 +88,13 @@ export const API = {
                 return { success: true };
             }
             if (result && result.success === false) {
-                return { success: false, error: result.error || 'Errore cloud' };
+                console.warn(action + ' errore cloud:', result.error);
+                return { success: false, error: this._humanError(result.error) };
             }
             return { success: true, ...(result || {}) };
         } catch (error) {
             console.error(action + ' failed:', error);
-            return { success: false, error: String(error) };
+            return { success: false, error: this._humanError(error && error.message ? error.message : error) };
         }
     },
 
@@ -98,7 +115,7 @@ export const API = {
     async getResetRequests(status) {
         const url = this.ENDPOINT + '?action=getResetRequests' + (status ? '&status=' + status : '');
         const response = await this._fetchWithTimeout(url);
-        if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
+        if (!response.ok) throw new Error('Non riesco a raggiungere il cloud. Controlla la connessione e riprova.');
         const d = await response.json();
         return d.requests || [];
     },
@@ -113,7 +130,7 @@ export const API = {
         let url = this.ENDPOINT + '?action=getPushSubscriptions';
         if (userId) url += '&userId=' + encodeURIComponent(userId);
         const response = await this._fetchWithTimeout(url);
-        if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
+        if (!response.ok) throw new Error('Non riesco a raggiungere il cloud. Controlla la connessione e riprova.');
         const d = await response.json();
         return d.subscriptions || [];
     },

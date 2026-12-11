@@ -83,7 +83,7 @@ export const AI = {
                 }
                 if (localResult) {
                     localResult.source = 'locale';
-                    localResult.geminiError = 'Gemini non ha risposto (' + (err && err.message ? err.message : 'errore di rete') + '). Qui sotto la risposta calcolata con le regole locali dai tuoi dati.';
+                    localResult.geminiError = 'Gemini non ha risposto (' + this.geminiFailureReason(err) + '). Qui sotto la risposta calcolata dal telefono con le tue ore.';
                 }
                 return localResult;
             }
@@ -950,7 +950,7 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
                 if (!text) throw new Error('Risposta Gemini vuota.');
                 return { text, model: modelName };
             } catch (e) {
-                if (e && e.name === 'AbortError') throw new Error('timeout di 15 secondi superato.');
+                if (e && e.name === 'AbortError') throw new Error('Gemini impiega troppo a rispondere.');
                 throw e;
             } finally {
                 clearTimeout(timeoutId);
@@ -971,11 +971,24 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
     },
 
     // Messaggio d'errore leggibile in base allo stato HTTP di Gemini.
+    // Niente codici: solo cosa è successo e cosa fare.
     geminiHttpError(status) {
-        if (status === 400 || status === 401 || status === 403) return 'chiave Gemini non valida o senza permessi (errore ' + status + '). Controlla la chiave in "Configura API Gemini".';
-        if (status === 404) return 'modello Gemini non disponibile (errore 404).';
-        if (status === 429) return 'quota Gemini esaurita (errore 429). Riprova più tardi.';
-        return 'errore HTTP ' + status + ' da Gemini.';
+        if (status === 400 || status === 401 || status === 403) return 'chiave Gemini non valida o senza permessi. Controlla la chiave in "Configura API Gemini".';
+        if (status === 404) return 'modello Gemini non disponibile al momento. Riprova tra poco.';
+        if (status === 429) return 'hai usato troppe richieste Gemini per oggi. Riprova più tardi.';
+        return 'Gemini non ha risposto. Controlla la connessione e riprova.';
+    },
+
+    // Motivo umano del fallimento Gemini, senza testi tecnici né codici:
+    // l'errore grezzo resta solo in console (console.warn nel catch).
+    geminiFailureReason(err) {
+        const s = String((err && err.message) || '');
+        if (/chiave Gemini non valida/i.test(s)) return 'la chiave Gemini non è valida o non ha i permessi. Controllala in "Configura API Gemini"';
+        if (/troppe richieste|quota/i.test(s)) return 'hai usato troppe richieste Gemini per oggi. Riprova più tardi';
+        if (/modello Gemini non disponibile/i.test(s)) return 'il modello Gemini non è disponibile al momento. Riprova tra poco';
+        if (/impiega troppo a rispondere|timeout/i.test(s)) return 'Gemini impiega troppo a rispondere';
+        if (/Risposta Gemini vuota/i.test(s)) return 'Gemini ha risposto senza testo';
+        return 'controlla la connessione e riprova';
     },
 
     // Riepilogo aggregato dei report dell'utente per il mese: solo numeri

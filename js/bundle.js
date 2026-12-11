@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '3263767efba7'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '581b463a5d2c'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -591,7 +591,7 @@ const Auth = {
     // Autenticazione con Account Google
     async loginWithGoogle(googleData) {
         if (!googleData || !googleData.email) {
-            return { success: false, error: 'Dati account Google mancanti o non validi.' };
+            return { success: false, error: 'Non sono riuscito a leggere i dati del tuo account Google. Riprova tra poco.' };
         }
 
         const emailClean = googleData.email.trim().toLowerCase();
@@ -708,7 +708,7 @@ const Auth = {
         }
 
         if (!user) {
-            return { success: false, error: 'Nessun account trovato associato a questa email o username.' };
+            return { success: false, error: 'Non trovo nessun account con questa email o username. Controlla di averlo scritto bene.' };
         }
 
         // Genera codice numerico casuale a 6 cifre
@@ -757,7 +757,7 @@ const Auth = {
         );
 
         if (!user) {
-            return { success: false, error: 'Account utente non trovato.' };
+            return { success: false, error: 'Non trovo questo account. Controlla username o email e riprova.' };
         }
 
         const reqList = this.getPendingResetRequests();
@@ -844,7 +844,7 @@ const Auth = {
         }
 
         if (!user) {
-            return { success: false, error: 'Account non trovato.' };
+            return { success: false, error: 'Non trovo questo account.' };
         }
 
         const newHash = await this.hashPassword(newPassword);
@@ -875,7 +875,7 @@ const Auth = {
         );
 
         if (!user) {
-            return { success: false, error: 'Account non trovato.' };
+            return { success: false, error: 'Non trovo questo account.' };
         }
 
         // Verifica password corrente
@@ -907,7 +907,7 @@ const Auth = {
         let users = this.getUsers();
         const target = users.find(u => u.id === userId);
         if (!target) {
-            return { success: false, error: 'Utente non trovato.' };
+            return { success: false, error: 'Non trovo questo utente.' };
         }
         if (target.isPrimary) {
             return { success: false, error: 'Non è possibile eliminare l\'utente principale.' };
@@ -923,11 +923,11 @@ const Auth = {
                 // "User not found" significa che non era gia' sul cloud: la rimozione locale e' sufficiente
                 if (!cloudResult.success && cloudResult.error !== 'User not found') {
                     console.warn('Cancellazione utente fallita su cloud:', cloudResult.error);
-                    return { success: false, error: cloudResult.error || 'Errore cancellazione su cloud' };
+                    return { success: false, error: cloudResult.error || 'Non sono riuscito a eliminare l\u2019utente dal cloud. Riprova tra poco.' };
                 }
             } catch (err) {
                 console.warn('Errore cancellazione utente su cloud:', err);
-                return { success: false, error: 'Errore comunicazione con cloud' };
+                return { success: false, error: 'Non riesco a parlare con il cloud. Controlla la connessione e riprova.' };
             }
         }
 
@@ -942,12 +942,12 @@ const Auth = {
     // Modifica password utente corrente
     async changePassword(currentPassword, newPassword) {
         const current = this.getCurrentUser();
-        if (!current) return { success: false, error: 'Nessun utente connesso.' };
-        if (!newPassword || newPassword.length < 3) return { success: false, error: 'Nuova password troppo corta.' };
+        if (!current) return { success: false, error: 'Nessun utente collegato. Accedi di nuovo.' };
+        if (!newPassword || newPassword.length < 3) return { success: false, error: 'La nuova password deve avere almeno 3 caratteri.' };
 
         const users = this.getUsers();
         const user = users.find(u => u.id === current.id);
-        if (!user) return { success: false, error: 'Utente non trovato.' };
+        if (!user) return { success: false, error: 'Non trovo questo utente.' };
 
         const currHash = await this.hashPassword(currentPassword);
         if (user.passwordHash !== currHash) {
@@ -1053,7 +1053,7 @@ const Auth = {
         const users = this.getUsers();
         const primaryUser = users.find(u => u.isPrimary);
         if (!primaryUser) {
-            return { success: false, error: 'Nessun utente principale trovato.' };
+            return { success: false, error: 'Non trovo l\u2019utente principale. Controlla la connessione e riprova.' };
         }
 
         let syncedCount = 0;
@@ -1080,7 +1080,7 @@ const Auth = {
                     syncedCount++;
                 } else {
                     errorCount++;
-                    errors.push({ userId: user.id, error: result?.error || 'Unknown error' });
+                    errors.push({ userId: user.id, error: result?.error || 'Non sono riuscito a sincronizzare questo utente. Riprova tra poco.' });
                 }
             } catch (e) {
                 errorCount++;
@@ -1147,6 +1147,19 @@ const API = {
         }
     },
 
+    // Traduce un errore tecnico (di rete, del server o del backend) in un
+    // messaggio leggibile: cosa è successo + cosa fare, senza codici né
+    // tecnicismi. La forma resta { success:false, error } come prima.
+    _humanError(raw) {
+        const s = String(raw || '');
+        if (!s) return 'Il cloud non ha risposto come previsto. Riprova tra poco.';
+        if (/Unknown action/i.test(s)) return 'Il servizio cloud non è aggiornato per questa funzione. Riprova tra poco: se continua, avvisa l\u2019amministratore.';
+        if (/AbortError|timeout/i.test(s)) return 'Il cloud impiega troppo a rispondere. Controlla la connessione e riprova.';
+        if (/Failed to fetch|NetworkError|Network request failed|Load failed|ERR_/i.test(s)) return 'Non riesco a raggiungere il cloud. Controlla la connessione internet e riprova.';
+        if (/HTTP \d+|Server \d+|status \d+/i.test(s)) return 'Il cloud non risponde al momento. Riprova tra poco.';
+        return s;
+    },
+
     async _post(action, data) {
         try {
             const user = window.Auth ? window.Auth.getCurrentUser() : null;
@@ -1164,7 +1177,10 @@ const API = {
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
-            if (!response.ok) return { success: false, error: 'Server ' + response.status };
+            if (!response.ok) {
+                console.warn(action + ' HTTP ' + response.status);
+                return { success: false, error: 'Il cloud non risponde al momento. Riprova tra poco.' };
+            }
 
             // Apps Script risponde 200 anche in caso di errore: il vero esito e' nel body JSON
             let result = null;
@@ -1174,12 +1190,13 @@ const API = {
                 return { success: true };
             }
             if (result && result.success === false) {
-                return { success: false, error: result.error || 'Errore cloud' };
+                console.warn(action + ' errore cloud:', result.error);
+                return { success: false, error: this._humanError(result.error) };
             }
             return { success: true, ...(result || {}) };
         } catch (error) {
             console.error(action + ' failed:', error);
-            return { success: false, error: String(error) };
+            return { success: false, error: this._humanError(error && error.message ? error.message : error) };
         }
     },
 
@@ -1200,7 +1217,7 @@ const API = {
     async getResetRequests(status) {
         const url = this.ENDPOINT + '?action=getResetRequests' + (status ? '&status=' + status : '');
         const response = await this._fetchWithTimeout(url);
-        if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
+        if (!response.ok) throw new Error('Non riesco a raggiungere il cloud. Controlla la connessione e riprova.');
         const d = await response.json();
         return d.requests || [];
     },
@@ -1215,7 +1232,7 @@ const API = {
         let url = this.ENDPOINT + '?action=getPushSubscriptions';
         if (userId) url += '&userId=' + encodeURIComponent(userId);
         const response = await this._fetchWithTimeout(url);
-        if (!response.ok) throw new Error('Network response was not ok: ' + response.status);
+        if (!response.ok) throw new Error('Non riesco a raggiungere il cloud. Controlla la connessione e riprova.');
         const d = await response.json();
         return d.subscriptions || [];
     },
@@ -2330,7 +2347,7 @@ const AI = {
                 }
                 if (localResult) {
                     localResult.source = 'locale';
-                    localResult.geminiError = 'Gemini non ha risposto (' + (err && err.message ? err.message : 'errore di rete') + '). Qui sotto la risposta calcolata con le regole locali dai tuoi dati.';
+                    localResult.geminiError = 'Gemini non ha risposto (' + this.geminiFailureReason(err) + '). Qui sotto la risposta calcolata dal telefono con le tue ore.';
                 }
                 return localResult;
             }
@@ -3197,7 +3214,7 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
                 if (!text) throw new Error('Risposta Gemini vuota.');
                 return { text, model: modelName };
             } catch (e) {
-                if (e && e.name === 'AbortError') throw new Error('timeout di 15 secondi superato.');
+                if (e && e.name === 'AbortError') throw new Error('Gemini impiega troppo a rispondere.');
                 throw e;
             } finally {
                 clearTimeout(timeoutId);
@@ -3218,11 +3235,24 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
     },
 
     // Messaggio d'errore leggibile in base allo stato HTTP di Gemini.
+    // Niente codici: solo cosa è successo e cosa fare.
     geminiHttpError(status) {
-        if (status === 400 || status === 401 || status === 403) return 'chiave Gemini non valida o senza permessi (errore ' + status + '). Controlla la chiave in "Configura API Gemini".';
-        if (status === 404) return 'modello Gemini non disponibile (errore 404).';
-        if (status === 429) return 'quota Gemini esaurita (errore 429). Riprova più tardi.';
-        return 'errore HTTP ' + status + ' da Gemini.';
+        if (status === 400 || status === 401 || status === 403) return 'chiave Gemini non valida o senza permessi. Controlla la chiave in "Configura API Gemini".';
+        if (status === 404) return 'modello Gemini non disponibile al momento. Riprova tra poco.';
+        if (status === 429) return 'hai usato troppe richieste Gemini per oggi. Riprova più tardi.';
+        return 'Gemini non ha risposto. Controlla la connessione e riprova.';
+    },
+
+    // Motivo umano del fallimento Gemini, senza testi tecnici né codici:
+    // l'errore grezzo resta solo in console (console.warn nel catch).
+    geminiFailureReason(err) {
+        const s = String((err && err.message) || '');
+        if (/chiave Gemini non valida/i.test(s)) return 'la chiave Gemini non è valida o non ha i permessi. Controllala in "Configura API Gemini"';
+        if (/troppe richieste|quota/i.test(s)) return 'hai usato troppe richieste Gemini per oggi. Riprova più tardi';
+        if (/modello Gemini non disponibile/i.test(s)) return 'il modello Gemini non è disponibile al momento. Riprova tra poco';
+        if (/impiega troppo a rispondere|timeout/i.test(s)) return 'Gemini impiega troppo a rispondere';
+        if (/Risposta Gemini vuota/i.test(s)) return 'Gemini ha risposto senza testo';
+        return 'controlla la connessione e riprova';
     },
 
     // Riepilogo aggregato dei report dell'utente per il mese: solo numeri
@@ -6054,7 +6084,7 @@ class App {
             const res = Viaggio.split(travel.dep, travel.arr);
             if (!res.ok) {
                 btn.innerHTML = '<i class="ph ph-floppy-disk"></i> Salva Report';
-                this.showToast(res.error || 'Viaggio non valido.', 'error');
+                this.showToast(res.error || 'Le date o gli orari del viaggio non tornano. Controllali e riprova.', 'error');
                 return;
             }
             // Modifica di un viaggio: si cancellano le vecchie fette e si ricreano.
@@ -6136,7 +6166,7 @@ class App {
             btn.classList.add('save-confirm');
             setTimeout(() => btn.classList.remove('save-confirm'), 700);
         } else {
-            this.showToast('Salvato Offline: ' + (result.error || 'Network'), 'warning');
+            this.showToast('Salvato solo su questo telefono: ' + (result.error || 'non riesco a raggiungere il cloud.'), 'warning');
         }
 
         const locationName = report.location;
@@ -6667,7 +6697,7 @@ class App {
     // Crea la bozza Gmail con il PDF allegato (via script Google).
     async createEmailDraftFromModal() {
         const result = this._pendingPDF;
-        if (!result) { this.showToast('Riapri l\'invio: il PDF non e\' piu\' pronto.', 'error'); return; }
+        if (!result) { this.showToast('Il PDF non è più pronto: chiudi questa finestra e prepara di nuovo il PDF.', 'error'); return; }
         const to = document.getElementById('pdf-send-to')?.value.trim() || '';
         const subject = document.getElementById('pdf-send-subject')?.value || '';
         const body = document.getElementById('pdf-send-body')?.value || '';
@@ -6995,28 +7025,45 @@ class App {
     }
 
     // Stato del promemoria nella schermata impostazioni.
-    refreshPushStatus() {
+    // Suggerimento in pagina (mai popup/toast): compare solo quando le
+    // notifiche non sono attive e spiega a cosa servono (promemoria ore
+    // 18:00 se manca il report). Non chiede mai il permesso da solo:
+    // l'utente attiva solo toccando "Attiva notifiche".
+    async refreshPushStatus() {
         const box = document.getElementById('push-status');
         if (!box) return;
         if (!window.PushReminder) { box.textContent = ''; return; }
         const st = window.PushReminder.getStatus();
         if (!st.supported) {
-            box.textContent = 'Notifiche non supportate da questo browser.';
+            box.textContent = 'Questo browser non può inviare notifiche: alle 18:00 non ti arriverà nessun promemoria. Prova ad aprire Orari TS da un altro browser.';
             return;
         }
         if (st.permission === 'denied') {
-            box.textContent = 'Notifiche bloccate: riattivale dalle impostazioni del browser/telefono.';
+            box.textContent = 'Hai bloccato le notifiche: alle 18:00 non ti avviseremo se manca il report di oggi. Riattivale dalle impostazioni del browser o del telefono, poi torna qui.';
             return;
         }
         if (st.permission !== 'granted') {
-            box.textContent = 'Notifiche non ancora attivate: premi "Attiva notifiche" e consenti.';
+            box.textContent = 'Notifiche spente: alle 18:00 non ti avviseremo se non hai ancora compilato il report di oggi. Premi "Attiva notifiche" qui sotto e consenti quando te lo chiede il telefono.';
             return;
         }
-        box.textContent = st.enabled
+        if (!st.enabled) {
+            box.textContent = 'Notifiche consentite ma promemoria spento: spunta la casella qui sopra e premi "Salva Mese".';
+            return;
+        }
+        // Permesso concesso e promemoria acceso: resta da verificare che
+        // la sottoscrizione push sia registrata, altrimenti la notifica
+        // con app chiusa non può partire (quella ad app aperta sì).
+        let subscribed = true;
+        try {
+            if (typeof window.PushReminder.getSubscription === 'function') {
+                subscribed = (await window.PushReminder.getSubscription()) != null;
+            }
+        } catch (e) { subscribed = true; /* in dubbio, non allarmare */ }
+        box.textContent = subscribed
             ? (st.vapidConfigured
                 ? 'Promemoria attivo: alle 18:00 ti avvisa se il report manca (anche ad app chiusa).'
-                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta. Per riceverlo anche ad app chiusa serve ancora il pezzo server (vedi NOTIFICHE_PUSH.md).')
-            : 'Notifiche consentite ma promemoria spento: spunta la casella e premi "Salva Mese".';
+                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta.')
+            : 'Promemoria attivo solo ad app aperta: la notifica con app chiusa non è registrata su questo dispositivo. Premi di nuovo "Attiva notifiche" per completare la registrazione.';
         if (st.isIOS) box.textContent += ' Su iPhone funziona solo con Orari TS aggiunto alla schermata Home.';
     }
 
@@ -7025,17 +7072,17 @@ class App {
     // del promemoria per il mese corrente, senza aspettare "Salva Mese".
     async enablePushNotifications() {
         if (!window.PushReminder) {
-            this.showToast('Notifiche non disponibili in questa versione.', 'error');
+            this.showToast('Le notifiche non sono disponibili: ricarica la pagina e riprova.', 'error');
             return;
         }
         const st = window.PushReminder.getStatus();
         if (!st.supported) {
-            this.showToast('Notifiche non supportate da questo browser.', 'error');
+            this.showToast('Questo browser non può inviare notifiche. Prova ad aprire Orari TS da un altro browser.', 'error');
             return;
         }
         const ok = await window.PushReminder.setEnabled(true);
         if (!ok) {
-            this.showToast('Permesso notifiche non concesso: il promemoria resta spento.', 'error');
+            this.showToast('Non hai consentito le notifiche: il promemoria resta spento. Puoi riattivarlo da "Attiva notifiche" quando vuoi.', 'error');
             this.refreshPushStatus();
             return;
         }
@@ -7973,7 +8020,7 @@ class App {
         const users = Auth.getUsers();
         const user = this.findUserForResetRequest(users, identifier);
         if (!user) {
-            this.showToast('Utente non trovato.', 'error');
+            this.showToast('Non trovo questo utente. Controlla username o email.', 'error');
             return;
         }
 
@@ -8193,7 +8240,7 @@ class App {
             this.renderUsersManagement();
         } catch (e) {
             console.error('Sync users error:', e);
-            this.showToast('Errore sincronizzazione: ' + (e.message || 'Errore'), 'error');
+            this.showToast('Non sono riuscito a sincronizzare gli utenti dal cloud. Controlla la connessione e riprova.', 'error');
         } finally {
             syncBtn.disabled = false;
             syncBtn.textContent = 'Aggiorna Utenti';

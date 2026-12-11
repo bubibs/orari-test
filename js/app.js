@@ -1770,7 +1770,7 @@ class App {
             const res = Viaggio.split(travel.dep, travel.arr);
             if (!res.ok) {
                 btn.innerHTML = '<i class="ph ph-floppy-disk"></i> Salva Report';
-                this.showToast(res.error || 'Viaggio non valido.', 'error');
+                this.showToast(res.error || 'Le date o gli orari del viaggio non tornano. Controllali e riprova.', 'error');
                 return;
             }
             // Modifica di un viaggio: si cancellano le vecchie fette e si ricreano.
@@ -1852,7 +1852,7 @@ class App {
             btn.classList.add('save-confirm');
             setTimeout(() => btn.classList.remove('save-confirm'), 700);
         } else {
-            this.showToast('Salvato Offline: ' + (result.error || 'Network'), 'warning');
+            this.showToast('Salvato solo su questo telefono: ' + (result.error || 'non riesco a raggiungere il cloud.'), 'warning');
         }
 
         const locationName = report.location;
@@ -2383,7 +2383,7 @@ class App {
     // Crea la bozza Gmail con il PDF allegato (via script Google).
     async createEmailDraftFromModal() {
         const result = this._pendingPDF;
-        if (!result) { this.showToast('Riapri l\'invio: il PDF non e\' piu\' pronto.', 'error'); return; }
+        if (!result) { this.showToast('Il PDF non è più pronto: chiudi questa finestra e prepara di nuovo il PDF.', 'error'); return; }
         const to = document.getElementById('pdf-send-to')?.value.trim() || '';
         const subject = document.getElementById('pdf-send-subject')?.value || '';
         const body = document.getElementById('pdf-send-body')?.value || '';
@@ -2711,28 +2711,45 @@ class App {
     }
 
     // Stato del promemoria nella schermata impostazioni.
-    refreshPushStatus() {
+    // Suggerimento in pagina (mai popup/toast): compare solo quando le
+    // notifiche non sono attive e spiega a cosa servono (promemoria ore
+    // 18:00 se manca il report). Non chiede mai il permesso da solo:
+    // l'utente attiva solo toccando "Attiva notifiche".
+    async refreshPushStatus() {
         const box = document.getElementById('push-status');
         if (!box) return;
         if (!window.PushReminder) { box.textContent = ''; return; }
         const st = window.PushReminder.getStatus();
         if (!st.supported) {
-            box.textContent = 'Notifiche non supportate da questo browser.';
+            box.textContent = 'Questo browser non può inviare notifiche: alle 18:00 non ti arriverà nessun promemoria. Prova ad aprire Orari TS da un altro browser.';
             return;
         }
         if (st.permission === 'denied') {
-            box.textContent = 'Notifiche bloccate: riattivale dalle impostazioni del browser/telefono.';
+            box.textContent = 'Hai bloccato le notifiche: alle 18:00 non ti avviseremo se manca il report di oggi. Riattivale dalle impostazioni del browser o del telefono, poi torna qui.';
             return;
         }
         if (st.permission !== 'granted') {
-            box.textContent = 'Notifiche non ancora attivate: premi "Attiva notifiche" e consenti.';
+            box.textContent = 'Notifiche spente: alle 18:00 non ti avviseremo se non hai ancora compilato il report di oggi. Premi "Attiva notifiche" qui sotto e consenti quando te lo chiede il telefono.';
             return;
         }
-        box.textContent = st.enabled
+        if (!st.enabled) {
+            box.textContent = 'Notifiche consentite ma promemoria spento: spunta la casella qui sopra e premi "Salva Mese".';
+            return;
+        }
+        // Permesso concesso e promemoria acceso: resta da verificare che
+        // la sottoscrizione push sia registrata, altrimenti la notifica
+        // con app chiusa non può partire (quella ad app aperta sì).
+        let subscribed = true;
+        try {
+            if (typeof window.PushReminder.getSubscription === 'function') {
+                subscribed = (await window.PushReminder.getSubscription()) != null;
+            }
+        } catch (e) { subscribed = true; /* in dubbio, non allarmare */ }
+        box.textContent = subscribed
             ? (st.vapidConfigured
                 ? 'Promemoria attivo: alle 18:00 ti avvisa se il report manca (anche ad app chiusa).'
-                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta. Per riceverlo anche ad app chiusa serve ancora il pezzo server (vedi NOTIFICHE_PUSH.md).')
-            : 'Notifiche consentite ma promemoria spento: spunta la casella e premi "Salva Mese".';
+                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta.')
+            : 'Promemoria attivo solo ad app aperta: la notifica con app chiusa non è registrata su questo dispositivo. Premi di nuovo "Attiva notifiche" per completare la registrazione.';
         if (st.isIOS) box.textContent += ' Su iPhone funziona solo con Orari TS aggiunto alla schermata Home.';
     }
 
@@ -2741,17 +2758,17 @@ class App {
     // del promemoria per il mese corrente, senza aspettare "Salva Mese".
     async enablePushNotifications() {
         if (!window.PushReminder) {
-            this.showToast('Notifiche non disponibili in questa versione.', 'error');
+            this.showToast('Le notifiche non sono disponibili: ricarica la pagina e riprova.', 'error');
             return;
         }
         const st = window.PushReminder.getStatus();
         if (!st.supported) {
-            this.showToast('Notifiche non supportate da questo browser.', 'error');
+            this.showToast('Questo browser non può inviare notifiche. Prova ad aprire Orari TS da un altro browser.', 'error');
             return;
         }
         const ok = await window.PushReminder.setEnabled(true);
         if (!ok) {
-            this.showToast('Permesso notifiche non concesso: il promemoria resta spento.', 'error');
+            this.showToast('Non hai consentito le notifiche: il promemoria resta spento. Puoi riattivarlo da "Attiva notifiche" quando vuoi.', 'error');
             this.refreshPushStatus();
             return;
         }
@@ -3689,7 +3706,7 @@ class App {
         const users = Auth.getUsers();
         const user = this.findUserForResetRequest(users, identifier);
         if (!user) {
-            this.showToast('Utente non trovato.', 'error');
+            this.showToast('Non trovo questo utente. Controlla username o email.', 'error');
             return;
         }
 
@@ -3909,7 +3926,7 @@ class App {
             this.renderUsersManagement();
         } catch (e) {
             console.error('Sync users error:', e);
-            this.showToast('Errore sincronizzazione: ' + (e.message || 'Errore'), 'error');
+            this.showToast('Non sono riuscito a sincronizzare gli utenti dal cloud. Controlla la connessione e riprova.', 'error');
         } finally {
             syncBtn.disabled = false;
             syncBtn.textContent = 'Aggiorna Utenti';
