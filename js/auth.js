@@ -103,6 +103,7 @@ export const Auth = {
         users.forEach(u => {
             u.isPrimary = this.coercePrimary(u.isPrimary);
             if (u.isPrimary && !this.isAdminUser(u)) u.isPrimary = false;
+            u.needsPasswordChange = this.coerceNeedsPasswordChange(u.needsPasswordChange);
         });
 
         let primaryUser = users.find(u => u.isPrimary || this.isAdminUser(u));
@@ -170,6 +171,21 @@ export const Auth = {
         return v === true || v === 1 || v === 'TRUE' || v === 'true';
     },
 
+    // Normalizza needsPasswordChange: vero solo per true, 1, "TRUE", "true".
+    // Il flag indica che l'utente e' entrato con una password temporanea
+    // generata dall'admin e deve sceglierne una personale al login.
+    coerceNeedsPasswordChange(v) {
+        return v === true || v === 1 || v === 'TRUE' || v === 'true';
+    },
+
+    // Legge il flag needsPasswordChange da una riga cloud (le chiavi
+    // possono arrivare in camelCase o minuscole).
+    cloudNeedsPasswordChange(cu) {
+        if (!cu) return false;
+        const v = cu.needsPasswordChange !== undefined ? cu.needsPasswordChange : cu.needspasswordchange;
+        return this.coerceNeedsPasswordChange(v);
+    },
+
     getUsers() {
         try {
             const raw = localStorage.getItem(this.KEYS.USERS);
@@ -195,6 +211,7 @@ export const Auth = {
         localUsers.forEach(u => {
             u.isPrimary = this.coercePrimary(u.isPrimary);
             if (u.isPrimary && !this.isAdminUser(u)) u.isPrimary = false;
+            u.needsPasswordChange = this.coerceNeedsPasswordChange(u.needsPasswordChange);
         });
         localUsers.forEach(u => map.set(String(u.id || u.username), u));
 
@@ -222,6 +239,13 @@ export const Auth = {
             if (isAdminUser) {
                 const localPrimary = localUsers.find(u => u.isPrimary);
                 if (localPrimary && localPrimary.passwordHash) {
+                    // Anche se la password locale resta, il flag di cambio
+                    // password va comunque propagato dal cloud: se l'admin
+                    // ha generato una temporanea, al prossimo login
+                    // l'utente deve essere invitato a sceglierne una
+                    // personale. Senza questa copia lo skip bloccherebbe
+                    // per sempre la propagazione del flag.
+                    localPrimary.needsPasswordChange = this.cloudNeedsPasswordChange(cu);
                     console.log('[mergeCloudUsers] Skipping admin user (password locale gia impostata):', uname || uemail);
                     return;
                 }
@@ -244,6 +268,7 @@ export const Auth = {
                     phone: cu.phone || '',
                     passwordHash: cloudHash,
                     isPrimary: true,
+                    needsPasswordChange: this.cloudNeedsPasswordChange(cu),
                     cloudUrl: cu.cloudurl || cu.cloudUrl || '',
                     createdAt: cu.createdat || cu.createdAt || new Date().toISOString()
                 });
@@ -263,6 +288,7 @@ export const Auth = {
                     phone: cu.phone || '',
                     passwordHash: cu.passwordhash || cu.passwordHash || '',
                     isPrimary: false,
+                    needsPasswordChange: this.cloudNeedsPasswordChange(cu),
                     cloudUrl: cu.cloudurl || cu.cloudUrl || '',
                     createdAt: cu.createdat || cu.createdAt || new Date().toISOString()
                 });
@@ -272,6 +298,7 @@ export const Auth = {
                     if (cu.name) existing.name = cu.name;
                     if (cu.phone) existing.phone = cu.phone;
                     if (cu.passwordhash || cu.passwordHash) existing.passwordHash = cu.passwordhash || cu.passwordHash;
+                    if (cu.needsPasswordChange !== undefined || cu.needspasswordchange !== undefined) existing.needsPasswordChange = this.cloudNeedsPasswordChange(cu);
                 }
             }
         });
@@ -811,6 +838,9 @@ export const Auth = {
 
         const newHash = await this.hashPassword(newPassword);
         user.passwordHash = newHash;
+        // Password generata dall'admin (temporanea): al prossimo login
+        // l'utente deve scegliere una password personale.
+        user.needsPasswordChange = true;
         this.saveUsers(users);
 
         if (window.API && typeof window.API.saveUser === 'function') {
@@ -914,6 +944,8 @@ export const Auth = {
         }
 
         user.passwordHash = await this.hashPassword(newPassword);
+        // Password personale scelta: il flag di cambio obbligatorio si azzera.
+        user.needsPasswordChange = false;
         this.saveUsers(users);
 
         if (window.API && typeof window.API.saveUser === 'function') {

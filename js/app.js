@@ -589,6 +589,11 @@ class App {
             Store.init();
             this.updateAuthUI(res.user);
             this.navigate('home');
+            // Accesso con password temporanea: chiede subito di scegliere
+            // una password personale (modale obbligatoria).
+            if (res.user && res.user.needsPasswordChange) {
+                this.showChangePasswordModal({ mandatory: true, currentPassword: password });
+            }
             // Login silenzioso: niente toast di benvenuto, lo stato resta solo sull'icona cloud.
             this.sync();
         } finally {
@@ -640,6 +645,11 @@ class App {
         Store.init();
         this.updateAuthUI(res.user);
         this.navigate('home');
+        // Accesso con password temporanea: chiede subito di scegliere
+        // una password personale (modale obbligatoria).
+        if (res.user && res.user.needsPasswordChange) {
+            this.showChangePasswordModal({ mandatory: true, currentPassword: password });
+        }
         // Accesso rapido silenzioso: niente toast, lo stato resta solo sull'icona cloud.
         this.sync();
 
@@ -693,12 +703,12 @@ class App {
 
                 ${userManagementHtml}
 
-                <!-- Bottone Cambia Password (solo utenti non primari) -->
-                ${!user.isPrimary ? `
+                <!-- Bottone Cambia Password (tutti gli utenti, primario incluso:
+                     l'admin deve poter cambiare la propria password senza
+                     passare dalla temporanea) -->
                 <button type="button" class="btn" style="background:#3b82f6; color:white; width:100%; font-size:0.95rem; font-weight:600; padding:10px; margin-top:12px;" onclick="app.showChangePasswordModal()">
                     <i class="ph ph-key"></i> Cambia Password
                 </button>
-                ` : ''}
 
                 <!-- Pulsante Logout -->
                 <button type="button" class="btn btn-danger" style="background:#ef4444; color:white; width:100%; font-size:0.95rem; font-weight:600; padding:12px; margin-top:16px;" onclick="app.handleLogout()">
@@ -728,21 +738,31 @@ class App {
         if (modal) modal.remove();
     }
 
-    showChangePasswordModal() {
+    showChangePasswordModal(options = {}) {
         const currentUser = Auth.getCurrentUser();
         if (!currentUser) return;
 
         // Chiudi il menu corrente
         this.closeUserMenu();
 
+        // Modalita' obbligatoria: dopo un login con password temporanea
+        // l'utente deve scegliere una password personale. Niente chiusura
+        // cliccando fuori, niente Annulla: solo "Esci" (fa logout; il
+        // flag resta attivo e al prossimo accesso la modale riappare).
+        const mandatory = options.mandatory === true;
+        const currentPassword = options.currentPassword || '';
+
         const modalDiv = document.createElement('div');
         modalDiv.id = 'change-password-modal-overlay';
         modalDiv.className = 'modal-overlay';
-        modalDiv.onclick = () => document.getElementById('change-password-modal-overlay')?.remove();
+        if (!mandatory) {
+            modalDiv.onclick = () => document.getElementById('change-password-modal-overlay')?.remove();
+        }
 
         modalDiv.innerHTML = `
             <div class="modal-card fade-in" onclick="event.stopPropagation()">
                 <h3 style="margin:0 0 16px 0; font-size:1.25rem; color:var(--text);">Cambia Password</h3>
+                ${mandatory ? `<p style="margin:0 0 16px 0; font-size:0.9rem; color:var(--text-muted);">Hai effettuato l'accesso con una password temporanea: scegli una password personale.</p>` : ''}
                 <form onsubmit="app.handleChangePasswordSubmit(event)">
                     <div style="margin-bottom:14px;">
                         <label style="font-size:0.8rem; color:var(--text-muted); display:block; margin-bottom:6px;">Password attuale</label>
@@ -753,9 +773,15 @@ class App {
                         <input type="password" id="change-pwd-new" required placeholder="Inserisci la nuova password" style="width:100%; padding:10px; border-radius:6px; border:1px solid rgba(255,255,255,0.2);" minlength="3">
                     </div>
                     <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
+                        ${mandatory ? `
+                        <button type="button" class="btn" style="padding:8px 16px;" onclick="app.handleMandatoryPasswordExit()">
+                            Esci
+                        </button>
+                        ` : `
                         <button type="button" class="btn" style="padding:8px 16px;" onclick="document.getElementById('change-password-modal-overlay')?.remove()">
                             Annulla
                         </button>
+                        `}
                         <button type="submit" class="btn" style="background:#3b82f6; color:white; padding:8px 16px;">
                             Salva Nuova Password
                         </button>
@@ -765,6 +791,23 @@ class App {
         `;
 
         document.body.appendChild(modalDiv);
+
+        // Pre-compila la password attuale con quella appena usata al login
+        // (impostata via JS, non interpolata nell'HTML, per sicurezza).
+        if (currentPassword) {
+            const cur = document.getElementById('change-pwd-current');
+            if (cur) cur.value = currentPassword;
+        }
+    }
+
+    // Uscita dalla modale obbligatoria di cambio password: chiude la
+    // sessione e torna al login. Il flag needsPasswordChange resta attivo:
+    // al prossimo accesso con la temporanea la modale riappare.
+    handleMandatoryPasswordExit() {
+        document.getElementById('change-password-modal-overlay')?.remove();
+        Auth.logout();
+        this.updateAuthUI(null);
+        this.navigate('login');
     }
 
     async handleChangePasswordSubmit(event) {

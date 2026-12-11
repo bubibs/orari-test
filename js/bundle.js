@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '5a967c9727f4'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '452fa844b363'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -114,6 +114,7 @@ const Auth = {
         users.forEach(u => {
             u.isPrimary = this.coercePrimary(u.isPrimary);
             if (u.isPrimary && !this.isAdminUser(u)) u.isPrimary = false;
+            u.needsPasswordChange = this.coerceNeedsPasswordChange(u.needsPasswordChange);
         });
 
         let primaryUser = users.find(u => u.isPrimary || this.isAdminUser(u));
@@ -181,6 +182,21 @@ const Auth = {
         return v === true || v === 1 || v === 'TRUE' || v === 'true';
     },
 
+    // Normalizza needsPasswordChange: vero solo per true, 1, "TRUE", "true".
+    // Il flag indica che l'utente e' entrato con una password temporanea
+    // generata dall'admin e deve sceglierne una personale al login.
+    coerceNeedsPasswordChange(v) {
+        return v === true || v === 1 || v === 'TRUE' || v === 'true';
+    },
+
+    // Legge il flag needsPasswordChange da una riga cloud (le chiavi
+    // possono arrivare in camelCase o minuscole).
+    cloudNeedsPasswordChange(cu) {
+        if (!cu) return false;
+        const v = cu.needsPasswordChange !== undefined ? cu.needsPasswordChange : cu.needspasswordchange;
+        return this.coerceNeedsPasswordChange(v);
+    },
+
     getUsers() {
         try {
             const raw = localStorage.getItem(this.KEYS.USERS);
@@ -206,6 +222,7 @@ const Auth = {
         localUsers.forEach(u => {
             u.isPrimary = this.coercePrimary(u.isPrimary);
             if (u.isPrimary && !this.isAdminUser(u)) u.isPrimary = false;
+            u.needsPasswordChange = this.coerceNeedsPasswordChange(u.needsPasswordChange);
         });
         localUsers.forEach(u => map.set(String(u.id || u.username), u));
 
@@ -233,6 +250,13 @@ const Auth = {
             if (isAdminUser) {
                 const localPrimary = localUsers.find(u => u.isPrimary);
                 if (localPrimary && localPrimary.passwordHash) {
+                    // Anche se la password locale resta, il flag di cambio
+                    // password va comunque propagato dal cloud: se l'admin
+                    // ha generato una temporanea, al prossimo login
+                    // l'utente deve essere invitato a sceglierne una
+                    // personale. Senza questa copia lo skip bloccherebbe
+                    // per sempre la propagazione del flag.
+                    localPrimary.needsPasswordChange = this.cloudNeedsPasswordChange(cu);
                     console.log('[mergeCloudUsers] Skipping admin user (password locale gia impostata):', uname || uemail);
                     return;
                 }
@@ -255,6 +279,7 @@ const Auth = {
                     phone: cu.phone || '',
                     passwordHash: cloudHash,
                     isPrimary: true,
+                    needsPasswordChange: this.cloudNeedsPasswordChange(cu),
                     cloudUrl: cu.cloudurl || cu.cloudUrl || '',
                     createdAt: cu.createdat || cu.createdAt || new Date().toISOString()
                 });
@@ -274,6 +299,7 @@ const Auth = {
                     phone: cu.phone || '',
                     passwordHash: cu.passwordhash || cu.passwordHash || '',
                     isPrimary: false,
+                    needsPasswordChange: this.cloudNeedsPasswordChange(cu),
                     cloudUrl: cu.cloudurl || cu.cloudUrl || '',
                     createdAt: cu.createdat || cu.createdAt || new Date().toISOString()
                 });
@@ -283,6 +309,7 @@ const Auth = {
                     if (cu.name) existing.name = cu.name;
                     if (cu.phone) existing.phone = cu.phone;
                     if (cu.passwordhash || cu.passwordHash) existing.passwordHash = cu.passwordhash || cu.passwordHash;
+                    if (cu.needsPasswordChange !== undefined || cu.needspasswordchange !== undefined) existing.needsPasswordChange = this.cloudNeedsPasswordChange(cu);
                 }
             }
         });
@@ -822,6 +849,9 @@ const Auth = {
 
         const newHash = await this.hashPassword(newPassword);
         user.passwordHash = newHash;
+        // Password generata dall'admin (temporanea): al prossimo login
+        // l'utente deve scegliere una password personale.
+        user.needsPasswordChange = true;
         this.saveUsers(users);
 
         if (window.API && typeof window.API.saveUser === 'function') {
@@ -925,6 +955,8 @@ const Auth = {
         }
 
         user.passwordHash = await this.hashPassword(newPassword);
+        // Password personale scelta: il flag di cambio obbligatorio si azzera.
+        user.needsPasswordChange = false;
         this.saveUsers(users);
 
         if (window.API && typeof window.API.saveUser === 'function') {
@@ -4841,6 +4873,11 @@ class App {
             Store.init();
             this.updateAuthUI(res.user);
             this.navigate('home');
+            // Accesso con password temporanea: chiede subito di scegliere
+            // una password personale (modale obbligatoria).
+            if (res.user && res.user.needsPasswordChange) {
+                this.showChangePasswordModal({ mandatory: true, currentPassword: password });
+            }
             // Login silenzioso: niente toast di benvenuto, lo stato resta solo sull'icona cloud.
             this.sync();
         } finally {
@@ -4892,6 +4929,11 @@ class App {
         Store.init();
         this.updateAuthUI(res.user);
         this.navigate('home');
+        // Accesso con password temporanea: chiede subito di scegliere
+        // una password personale (modale obbligatoria).
+        if (res.user && res.user.needsPasswordChange) {
+            this.showChangePasswordModal({ mandatory: true, currentPassword: password });
+        }
         // Accesso rapido silenzioso: niente toast, lo stato resta solo sull'icona cloud.
         this.sync();
 
@@ -4945,12 +4987,12 @@ class App {
 
                 ${userManagementHtml}
 
-                <!-- Bottone Cambia Password (solo utenti non primari) -->
-                ${!user.isPrimary ? `
+                <!-- Bottone Cambia Password (tutti gli utenti, primario incluso:
+                     l'admin deve poter cambiare la propria password senza
+                     passare dalla temporanea) -->
                 <button type="button" class="btn" style="background:#3b82f6; color:white; width:100%; font-size:0.95rem; font-weight:600; padding:10px; margin-top:12px;" onclick="app.showChangePasswordModal()">
                     <i class="ph ph-key"></i> Cambia Password
                 </button>
-                ` : ''}
 
                 <!-- Pulsante Logout -->
                 <button type="button" class="btn btn-danger" style="background:#ef4444; color:white; width:100%; font-size:0.95rem; font-weight:600; padding:12px; margin-top:16px;" onclick="app.handleLogout()">
@@ -4980,21 +5022,31 @@ class App {
         if (modal) modal.remove();
     }
 
-    showChangePasswordModal() {
+    showChangePasswordModal(options = {}) {
         const currentUser = Auth.getCurrentUser();
         if (!currentUser) return;
 
         // Chiudi il menu corrente
         this.closeUserMenu();
 
+        // Modalita' obbligatoria: dopo un login con password temporanea
+        // l'utente deve scegliere una password personale. Niente chiusura
+        // cliccando fuori, niente Annulla: solo "Esci" (fa logout; il
+        // flag resta attivo e al prossimo accesso la modale riappare).
+        const mandatory = options.mandatory === true;
+        const currentPassword = options.currentPassword || '';
+
         const modalDiv = document.createElement('div');
         modalDiv.id = 'change-password-modal-overlay';
         modalDiv.className = 'modal-overlay';
-        modalDiv.onclick = () => document.getElementById('change-password-modal-overlay')?.remove();
+        if (!mandatory) {
+            modalDiv.onclick = () => document.getElementById('change-password-modal-overlay')?.remove();
+        }
 
         modalDiv.innerHTML = `
             <div class="modal-card fade-in" onclick="event.stopPropagation()">
                 <h3 style="margin:0 0 16px 0; font-size:1.25rem; color:var(--text);">Cambia Password</h3>
+                ${mandatory ? `<p style="margin:0 0 16px 0; font-size:0.9rem; color:var(--text-muted);">Hai effettuato l'accesso con una password temporanea: scegli una password personale.</p>` : ''}
                 <form onsubmit="app.handleChangePasswordSubmit(event)">
                     <div style="margin-bottom:14px;">
                         <label style="font-size:0.8rem; color:var(--text-muted); display:block; margin-bottom:6px;">Password attuale</label>
@@ -5005,9 +5057,15 @@ class App {
                         <input type="password" id="change-pwd-new" required placeholder="Inserisci la nuova password" style="width:100%; padding:10px; border-radius:6px; border:1px solid rgba(255,255,255,0.2);" minlength="3">
                     </div>
                     <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
+                        ${mandatory ? `
+                        <button type="button" class="btn" style="padding:8px 16px;" onclick="app.handleMandatoryPasswordExit()">
+                            Esci
+                        </button>
+                        ` : `
                         <button type="button" class="btn" style="padding:8px 16px;" onclick="document.getElementById('change-password-modal-overlay')?.remove()">
                             Annulla
                         </button>
+                        `}
                         <button type="submit" class="btn" style="background:#3b82f6; color:white; padding:8px 16px;">
                             Salva Nuova Password
                         </button>
@@ -5017,6 +5075,23 @@ class App {
         `;
 
         document.body.appendChild(modalDiv);
+
+        // Pre-compila la password attuale con quella appena usata al login
+        // (impostata via JS, non interpolata nell'HTML, per sicurezza).
+        if (currentPassword) {
+            const cur = document.getElementById('change-pwd-current');
+            if (cur) cur.value = currentPassword;
+        }
+    }
+
+    // Uscita dalla modale obbligatoria di cambio password: chiude la
+    // sessione e torna al login. Il flag needsPasswordChange resta attivo:
+    // al prossimo accesso con la temporanea la modale riappare.
+    handleMandatoryPasswordExit() {
+        document.getElementById('change-password-modal-overlay')?.remove();
+        Auth.logout();
+        this.updateAuthUI(null);
+        this.navigate('login');
     }
 
     async handleChangePasswordSubmit(event) {

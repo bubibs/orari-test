@@ -588,7 +588,7 @@ function saveUser(user) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = getOrCreateSheet(ss, SHEET_USERS);
   
-  const headers = ['id', 'name', 'username', 'email', 'passwordHash', 'isPrimary', 'cloudUrl', 'hasFaceId', 'createdAt'];
+  const headers = ['id', 'name', 'username', 'email', 'passwordHash', 'isPrimary', 'cloudUrl', 'hasFaceId', 'createdAt', 'needsPasswordChange'];
   ensureHeaders(sheet, headers);
   
   const data = sheet.getDataRange().getValues();
@@ -603,7 +603,8 @@ function saveUser(user) {
     user.isPrimary === true || user.isPrimary === 'true' || user.isPrimary === 1,
     user.cloudUrl || '',
     user.hasFaceId === true || user.hasFaceId === 'true',
-    user.createdAt || new Date().toISOString()
+    user.createdAt || new Date().toISOString(),
+    user.needsPasswordChange === true || user.needsPasswordChange === 'true' || user.needsPasswordChange === 1
   ];
   
   if (rowIndex > -1) {
