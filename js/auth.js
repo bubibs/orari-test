@@ -94,7 +94,18 @@ export const Auth = {
     async init() {
         let users = this.getUsers();
 
-        let primaryUser = users.find(u => u.isPrimary || u.id === 'fabio_sandrini' || u.username === 'fabio.sandrini' || u.email === 'fabio.sandrini@tecnosistem.com');
+        // Ripara stati locali avvelenati: un utente marcato primario la cui
+        // identita' NON e' admin (es. test.rubrica importata come primaria
+        // dal vecchio merge buggato) viene retrocesso a utente normale e
+        // non viene mai piu' trattato come admin. isPrimary viene anche
+        // normalizzato: il backend lo restituisce a volte come stringa
+        // "FALSE"/"TRUE" e la stringa "FALSE" in JS e' truthy.
+        users.forEach(u => {
+            u.isPrimary = this.coercePrimary(u.isPrimary);
+            if (u.isPrimary && !this.isAdminUser(u)) u.isPrimary = false;
+        });
+
+        let primaryUser = users.find(u => u.isPrimary || this.isAdminUser(u));
 
         if (!primaryUser) {
             primaryUser = {
@@ -141,6 +152,24 @@ export const Auth = {
         return adminIds.includes(idClean);
     },
 
+    // Verifica se l'utente MEMORIZZATO e' l'admin: contano SOLO username
+    // ed email dell'utente, MAI l'id da solo (l'id 'fabio_sandrini' era
+    // stato riscritto anche su utenti non admin dalle vecchie versioni di
+    // init(), quindi non prova nulla) e MAI il flag isPrimary da solo.
+    isAdminUser(u) {
+        if (!u) return false;
+        const uname = String(u.username || '').trim().toLowerCase();
+        const uemail = String(u.email || '').trim().toLowerCase();
+        return this.isAdminIdentifier(uname) || this.isAdminIdentifier(uemail);
+    },
+
+    // Normalizza isPrimary: il backend lo restituisce a volte come stringa
+    // "FALSE"/"TRUE" e la stringa "FALSE" in JS e' truthy. Vero solo per
+    // true, 1, "TRUE", "true".
+    coercePrimary(v) {
+        return v === true || v === 1 || v === 'TRUE' || v === 'true';
+    },
+
     getUsers() {
         try {
             const raw = localStorage.getItem(this.KEYS.USERS);
@@ -159,6 +188,14 @@ export const Auth = {
         if (!Array.isArray(cloudUsers) || cloudUsers.length === 0) return;
         const localUsers = this.getUsers();
         const map = new Map();
+        // Normalizza isPrimary locale e retrocedi i primari non admin:
+        // un utente marcato primario la cui identita' non e' admin (es.
+        // test.rubrica con isPrimary=true o "TRUE" dal foglio) non deve
+        // mai essere trattato come admin ne' protetto dalla potatura.
+        localUsers.forEach(u => {
+            u.isPrimary = this.coercePrimary(u.isPrimary);
+            if (u.isPrimary && !this.isAdminUser(u)) u.isPrimary = false;
+        });
         localUsers.forEach(u => map.set(String(u.id || u.username), u));
 
         // Debug: log user counts
@@ -321,7 +358,12 @@ export const Auth = {
         let user = users.find(u =>
             (u.username && u.username.toLowerCase() === idClean) ||
             (u.email && u.email.toLowerCase() === idClean) ||
-            (u.isPrimary && this.isAdminIdentifier(idClean))
+            // Ramo alias admin: scatta SOLO se l'utente MEMORIZZATO e'
+            // l'admin (username/email negli alias), non basta che sia
+            // primario: un primario locale non admin (es. test.rubrica
+            // salvata come primaria da un vecchio merge) non deve mai
+            // essere scambiato per bubibs.
+            (u.isPrimary && this.isAdminUser(u) && this.isAdminIdentifier(idClean))
         );
 
         // NOVITA' (regressione login): se l'utente esiste in locale CON
@@ -331,11 +373,44 @@ export const Auth = {
         // bloccare l'accesso a chi ha gia' i dati sul dispositivo.
         if (user && user.passwordHash) {
             const inputHash = await this.hashPassword(password);
-            if (user.passwordHash !== inputHash) {
-                return { success: false, error: 'Password errata. Riprova o usa "Password dimenticata".' };
+            if (user.passwordHash === inputHash) {
+                this.setCurrentUser(user);
+                return { success: true, user };
             }
-            this.setCurrentUser(user);
-            return { success: true, user };
+            // La password locale non corrisponde: puo' essere stata
+            // cambiata sul cloud (es. password temporanea generata
+            // dall'admin). Prima di fallire, verifica sul cloud: se il
+            // cloud conferma la password, entra e aggiorna l'hash locale
+            // con quello del cloud. Se il cloud non risponde o conferma
+            // che la password e' sbagliata, resta "Password errata".
+            if (window.API && typeof window.API.fetchUsers === 'function') {
+                try {
+                    const cloudUsers = await window.API.fetchUsers();
+                    if (cloudUsers && cloudUsers.length > 0) {
+                        this.mergeCloudUsers(cloudUsers);
+                        const cloudUser = cloudUsers.find(cu =>
+                            String(cu.id || '') === String(user.id || '') ||
+                            (cu.username && user.username && cu.username.toLowerCase() === user.username.toLowerCase()) ||
+                            (cu.email && user.email && cu.email.toLowerCase() === user.email.toLowerCase())
+                        );
+                        const cloudHash = cloudUser ? (cloudUser.passwordhash || cloudUser.passwordHash || '') : '';
+                        if (cloudHash && cloudHash === inputHash) {
+                            users = this.getUsers();
+                            const fresh = users.find(u => String(u.id) === String(user.id)) || user;
+                            fresh.passwordHash = cloudHash;
+                            this.saveUsers(users);
+                            this.setCurrentUser(fresh);
+                            return { success: true, user: fresh };
+                        }
+                    }
+                } catch (err) {
+                    // Cloud non raggiungibile: non mostrare un errore di
+                    // timeout, l'utente esiste in locale ma la password
+                    // non coincide -> "Password errata" qui sotto.
+                    console.warn('Verifica password cloud durante login:', err);
+                }
+            }
+            return { success: false, error: 'Password errata. Riprova o usa "Password dimenticata".' };
         }
 
         // Utente assente in locale o senza password: serve il cloud.
@@ -484,12 +559,20 @@ export const Auth = {
         const emailClean = googleData.email.trim().toLowerCase();
         let users = this.getUsers();
 
-        // Se l'email corrisponde a fabio.sandrini@tecnosistem.com, associa all'account Primario (Fabio Sandrini)
-        if (emailClean === 'fabio.sandrini@tecnosistem.com') {
-            let primary = users.find(u => u.isPrimary || u.email === 'fabio.sandrini@tecnosistem.com');
+        // Se l'email e' un identificatore admin, associa all'account
+        // principale esistente SENZA mai riscriverne username/email:
+        // l'identita' reale e' bubibs / bubibs@gmail.com; le vecchie
+        // versioni la riscrivevano a fabio.sandrini / fabio.sandrini@
+        // tecnosistem.com a ogni accesso e cosi' si era corrotta anche
+        // la riga sul foglio.
+        if (this.isAdminIdentifier(emailClean)) {
+            let primary = users.find(u => u.isPrimary && this.isAdminUser(u));
+            if (!primary) {
+                await this.init();
+                users = this.getUsers();
+                primary = users.find(u => u.isPrimary && this.isAdminUser(u));
+            }
             if (primary) {
-                primary.username = 'fabio.sandrini';
-                primary.email = 'fabio.sandrini@tecnosistem.com';
                 primary.googleAuth = true;
                 this.saveUsers(users);
                 this.setCurrentUser(primary);
@@ -569,7 +652,7 @@ export const Auth = {
         let user = users.find(u =>
             (u.username && u.username.toLowerCase() === idClean) ||
             (u.email && u.email.toLowerCase() === idClean) ||
-            (u.isPrimary && this.isAdminIdentifier(idClean))
+            (u.isPrimary && this.isAdminUser(u) && this.isAdminIdentifier(idClean))
         );
 
         if (!user && window.API && typeof window.API.fetchUsers === 'function') {
@@ -632,7 +715,7 @@ export const Auth = {
         const user = users.find(u => 
             (u.username && u.username.toLowerCase() === idClean) ||
             (u.email && u.email.toLowerCase() === idClean) ||
-            (u.isPrimary && (idClean === 'bubibs' || idClean === 'bubib' || idClean === 'bubibs@gmail.com' || idClean === 'fabio'))
+            (u.isPrimary && this.isAdminUser(u) && this.isAdminIdentifier(idClean))
         );
 
         if (!user) {
@@ -686,7 +769,7 @@ export const Auth = {
         let user = users.find(u =>
             (u.username && u.username.toLowerCase() === idClean) ||
             (u.email && u.email.toLowerCase() === idClean) ||
-            (u.isPrimary && (idClean === 'bubibs' || idClean === 'bubib' || idClean === 'bubibs@gmail.com' || idClean === 'fabio'))
+            (u.isPrimary && this.isAdminUser(u) && this.isAdminIdentifier(idClean))
         );
 
         // Se non trovato in locale, prova a sincronizzare dal Cloud
@@ -747,7 +830,7 @@ export const Auth = {
         let user = users.find(u =>
             (u.username && u.username.toLowerCase() === idClean) ||
             (u.email && u.email.toLowerCase() === idClean) ||
-            (u.isPrimary && (idClean === 'bubibs' || idClean === 'bubib' || idClean === 'bubibs@gmail.com' || idClean === 'fabio'))
+            (u.isPrimary && this.isAdminUser(u) && this.isAdminIdentifier(idClean))
         );
 
         if (!user) {
