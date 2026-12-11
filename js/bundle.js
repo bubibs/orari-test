@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = 'bc996cb1f679'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '02ce4f534387'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---

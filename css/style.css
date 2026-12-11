@@ -1501,40 +1501,14 @@ html, body {
 }
 
 /* --- Restyling pagina di login (bozza approvata da Fabio, 11 dic 2026) ---
-   Stessa identita' blu/oro dell'app: sfondo blu morbido con gradienti che
-   si muovono piano, logo grande sopra la scritta, titolo TECNOSISTEM con
-   animazione Tricolore (come la bozza, keyframes shine della bozza),
-   frase del giorno sotto il modulo. Attivo solo quando il body ha la
-   classe view-login (impostata da navigate()): le altre viste restano
-   come prima. La frase arriva da QuoteService (online, tradotta in
-   italiano), mai scritta nel codice. */
-@keyframes login-bg-drift {
-    0% { background-position: 0% 0%, 82% 0%, 0% 100%; }
-    100% { background-position: 0% 0%, 70% 8%, 10% 88%; }
-}
-
-body.view-login {
-    background-color: #07182e;
-    background-image:
-        linear-gradient(155deg, #0a2a52 0%, #0b2547 42%, #07182e 100%),
-        radial-gradient(900px 560px at 82% -10%, rgba(46, 116, 214, .5), transparent 62%),
-        radial-gradient(760px 520px at -12% 96%, rgba(217, 169, 63, .16), transparent 60%);
-    background-size: 100% 100%, 140% 140%, 140% 140%;
-    animation: login-bg-drift 36s ease-in-out infinite alternate;
-}
-
-/* Texture a puntini, come nella bozza (molto leggera, non intercetta tocchi) */
-body.view-login::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    background-image: radial-gradient(rgba(148, 190, 255, .13) 1px, transparent 1.4px);
-    background-size: 26px 26px;
-    opacity: .5;
-    -webkit-mask-image: radial-gradient(720px 520px at 24% 30%, #000 0%, transparent 75%);
-    mask-image: radial-gradient(720px 520px at 24% 30%, #000 0%, transparent 75%);
-}
+   Stessa identita' blu/oro dell'app: logo grande sopra la scritta, titolo
+   TECNOSISTEM con animazione Tricolore, frase del giorno sotto il modulo.
+   Lo sfondo e' tornato al blu notte scuro originale dell'app (#0f172a,
+   come da body): la regola di sfondo con gradiente chiaro e i
+   puntini sono stati rimossi su richiesta di Fabio (11 dic 2026 sera).
+   Attivo solo quando il body ha la classe view-login (impostata da
+   navigate()): le altre viste restano come prima. La frase arriva da
+   QuoteService (online, tradotta in italiano), mai scritta nel codice. */
 
 /* Titolo TECNOSISTEM in testata: Tricolore della bozza (shine 4.2s) */
 @keyframes login-shine {
@@ -1674,12 +1648,6 @@ body.view-login::before {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    body.view-login {
-        animation: none;
-    }
-    body.view-login::before {
-        display: none;
-    }
     .view-login .logo-area h1 {
         animation: none;
         background: none;
