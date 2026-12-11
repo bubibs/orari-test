@@ -56,9 +56,12 @@ body {
 }
 
 .app-header {
-    padding: 8px 12px;
-    background: rgba(15, 23, 42, 0.95);
-    backdrop-filter: blur(10px);
+    /* Testata nitida su iPhone (11 dic 2026): niente blur — su Safari iOS il
+       backdrop-filter sfocava l'intera riga (titolo, AI, meteo, cloud,
+       badge utente) — sfondo pieno blu notte e respiro sopra la barra
+       di stato/Dynamic Island. */
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 8px;
+    background: #0f172a;
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
     flex-shrink: 0;
     z-index: 10;
@@ -1207,13 +1210,11 @@ html, body {
 }
 
 .app-header {
-    padding-top: max(8px, env(safe-area-inset-top, 8px));
+    padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
     padding-left: max(10px, env(safe-area-inset-left, 10px));
     padding-right: max(10px, env(safe-area-inset-right, 10px));
     padding-bottom: 8px;
-    background: rgba(15, 23, 42, 0.95);
-    backdrop-filter: blur(15px);
-    -webkit-backdrop-filter: blur(15px);
+    background: #0f172a;
 }
 
 .bottom-nav-bar {
@@ -1476,14 +1477,17 @@ html, body {
    in login e nelle altre viste il titolo resta con il gradiente
    oro/bianco di prima. Il gradiente ripete il tricolore due volte
    (periodo = meta' dell'immagine); lo sweep va da 0% a 85.7% proprio
-   per coprire un periodo intero, cosi' il loop e' continuo senza salti. */
+   per coprire un periodo intero, cosi' il loop e' continuo senza salti.
+   La banda bianca e' stretta (verde pieno fino all'11%, bianco solo al
+   picco 16,7%, rosso dal 22,4%): le lettere non sono mai in maggioranza
+   bianche e restano leggibili in ogni punto dello sweep (11 dic 2026). */
 @keyframes tricolore-sweep {
     0% { background-position: 0% 50%; }
     100% { background-position: 85.7% 50%; }
 }
 
 .view-home .logo-area h1 {
-    background: linear-gradient(90deg, #2fbf71 0%, #ffffff 16.7%, #e5484d 33.3%, #2fbf71 50%, #ffffff 66.7%, #e5484d 83.3%, #2fbf71 100%);
+    background: linear-gradient(90deg, #2fbf71 0%, #2fbf71 11%, #ffffff 16.7%, #e5484d 22.4%, #e5484d 38%, #2fbf71 44%, #2fbf71 61%, #ffffff 66.7%, #e5484d 72.4%, #e5484d 88%, #2fbf71 94%, #2fbf71 100%);
     background-size: 240% 100%;
     background-clip: text;
     -webkit-background-clip: text;
