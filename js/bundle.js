@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '9d6047c418ff'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'ef91a8e8ee07'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -4913,7 +4913,10 @@ const Views = {
         return `
         <div class="fade-in">
              <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px; min-width:0;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
+                <!-- Pulsante Indietro centrato (11 dic 2026, richiesta Fabio):
+                     prima la riga era space-between con un solo figlio e il
+                     pulsante finiva di lato. Solo vista Storico. -->
+                <div style="display:flex; justify-content:center; align-items:center;">
                     <button class="btn btn-back" onclick="app.navigate('home')">
                         <i class="ph ph-arrow-left"></i> Indietro
                     </button>
@@ -5215,6 +5218,13 @@ class App {
         // Restyling login (bozza approvata): sfondo blu morbido, logo
         // grande e titolo Tricolore solo nella vista login.
         document.body.classList.toggle('view-login', viewName === 'login');
+        // Testata unificata dopo il login (11 dic 2026, richiesta Fabio):
+        // il body porta la classe view-app in tutte le viste dopo il login
+        // (home, report, storico, stipendio, rubrica), cosi' il titolo
+        // TECNOSISTEM ha ovunque lo stesso trattamento della home
+        // (Tricolore, stacco ridotto, abbassamento 10px). Login e
+        // registrazione esclusi: il login resta con login-shine.
+        document.body.classList.toggle('view-app', viewName !== 'login' && viewName !== 'register');
         this.root.innerHTML = Views[viewName]();
 
         // Transizione dolce tra le schermate (rispetta prefers-reduced-motion via CSS)
@@ -5233,6 +5243,33 @@ class App {
         if (viewName === 'history') this.renderHistory();
         if (viewName === 'salary') this.renderSalary(new Date().toISOString().slice(0, 7));
         if (viewName === 'register') this.initRegisterForm();
+    }
+
+    // Tocco sulla testata: torna in cima (11 dic 2026, richiesta Fabio).
+    // Su iPhone il tocco sulla barra dell'ora non arriva all'app: il body
+    // ha overflow:hidden e a scorrere e' <main>, quindi il gesto di sistema
+    // non ha niente da far scorrere. La testata fa la stessa cosa: un tocco
+    // sulla barra in alto riporta <main> in cima con scorrimento morbido.
+    // I tocchi sui pulsanti (AI, meteo, cloud, badge utente) e sul logo
+    // mantengono il loro comportamento e non fanno scorrere.
+    onHeaderTap(event) {
+        if (event.target.closest('.header-actions, .logo-area')) return;
+        this.scrollMainToTop();
+    }
+
+    // Tocco sul logo: se si e' gia' in home torna in cima, altrimenti va in
+    // home come prima.
+    onLogoTap() {
+        if (this.currentView === 'home') {
+            this.scrollMainToTop();
+        } else {
+            this.navigate('home');
+        }
+    }
+
+    scrollMainToTop() {
+        const main = document.getElementById('main-content');
+        if (main) main.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     updateAuthUI(user) {

@@ -1498,7 +1498,8 @@ html, body {
     100% { background-position: 85.7% 50%; }
 }
 
-.view-home .logo-area h1 {
+.view-home .logo-area h1,
+.view-app .logo-area h1 {
     background: linear-gradient(90deg, #2fbf71 0%, #2fbf71 11%, #ffffff 16.7%, #e5484d 22.4%, #e5484d 38%, #2fbf71 44%, #2fbf71 61%, #ffffff 66.7%, #e5484d 72.4%, #e5484d 88%, #2fbf71 94%, #2fbf71 100%);
     background-size: 240% 100%;
     background-clip: text;
@@ -1508,38 +1509,44 @@ html, body {
     /* Titolo quasi attaccato al sottotitolo (11 dic 2026, richiesta Fabio):
        cafc3ae (line-height:1 + margin-bottom:2px) lasciava ancora ~7-10px
        di stacco visivo. Interlinea 0.9 + margine -1px: il titolo e' tutto
-       maiuscole senza discendenti, niente viene tagliato. Solo home,
-       solo testata. Stacco visivo stimato ~2-3px (desktop) / ~2px (iPhone). */
+       maiuscole senza discendenti, niente viene tagliato. Home e viste
+       dopo il login (body .view-app); il login resta con login-shine.
+       Stacco visivo stimato ~2-3px (desktop) / ~2px (iPhone). */
     line-height: 0.9;
     margin-bottom: -1px;
 }
 
-.view-home .logo-area .subtitle {
+.view-home .logo-area .subtitle,
+.view-app .logo-area .subtitle {
     /* Anche il sottotitolo e' senza discendenti ("The Italian Job"):
        interlinea 0.9 avvicina le maiuscole alla riga del titolo. */
     line-height: 0.9;
 }
 
-.view-home .logo-area {
+.view-home .logo-area,
+.view-app .logo-area {
     /* Titolo allineato alle icone (11 dic 2026, richiesta Fabio):
        il blocco logo (titolo + sottotitolo) e' centrato nella riga, ma il
        titolo e' la riga superiore e stava ~10px sopra il centro delle
        icone (AI, meteo, cloud, badge). Abbassato di 10px con top (la
        matematica del centramento flex dimezzerebbe i margini): lo
-       stacco titolo-sottotitolo resta quello approvato. Solo home. */
+       stacco titolo-sottotitolo resta quello approvato. Home e viste
+       dopo il login (body .view-app); il login resta con login-shine. */
     position: relative;
     top: 10px;
 }
 
-.view-home .header-sync-row {
+.view-home .header-sync-row,
+.view-app .header-sync-row {
     /* Il blocco logo abbassato avvicina il sottotitolo alla riga
        "Ultimo aggiornamento": 8px di respiro in piu' per non farli
-       toccare. Solo home. */
+       toccare. Home e viste dopo il login (body .view-app). */
     margin-top: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .view-home .logo-area h1 {
+    .view-home .logo-area h1,
+    .view-app .logo-area h1 {
         animation: none;
         background: none;
         -webkit-text-fill-color: #ffffff;

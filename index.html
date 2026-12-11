@@ -33,7 +33,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
 
     <!-- Styles -->
-    <link rel="stylesheet" href="css/style.css?v=9d6047c418ff">
+    <link rel="stylesheet" href="css/style.css?v=ef91a8e8ee07">
     <!-- Google Identity Services (GIS) -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -41,9 +41,9 @@
 <body>
     <div class="app-container">
         <!-- Header -->
-        <header class="app-header">
+        <header class="app-header" onclick="app.onHeaderTap(event)">
             <div class="header-content">
-                <div class="logo-area" onclick="app.navigate('home')" style="cursor: pointer;">
+                <div class="logo-area" onclick="app.onLogoTap()" style="cursor: pointer;">
                     <h1>TECNOSISTEM</h1>
                     <span class="subtitle">The Italian Job</span>
                 </div>
@@ -96,7 +96,7 @@
 
     <!-- Scripts -->
     <!-- Bundle (includes Auth, API, Store, and App) -->
-    <script src="js/bundle.js?v=9d6047c418ff"></script>
+    <script src="js/bundle.js?v=ef91a8e8ee07"></script>
 </body>
 
 </html>
