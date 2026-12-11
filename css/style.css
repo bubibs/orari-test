@@ -1493,6 +1493,15 @@ html, body {
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     animation: tricolore-sweep 4.2s linear infinite;
+    /* Titolo piu' vicino al sottotitolo (11 dic 2026, richiesta Fabio):
+       l'h1 non aveva line-height e l'interlinea di default lasciava
+       troppo stacco da "THE ITALIAN JOB". Solo home, solo testata. */
+    line-height: 1;
+    margin-bottom: 2px;
+}
+
+.view-home .logo-area .subtitle {
+    line-height: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
