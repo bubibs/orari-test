@@ -503,6 +503,9 @@ class App {
 
         if (!Views[viewName]) return;
         this.currentView = viewName;
+        // Animazione Tricolore sul titolo solo in home (dopo il login):
+        // il body porta la classe view-home solo in quella vista.
+        document.body.classList.toggle('view-home', viewName === 'home');
         this.root.innerHTML = Views[viewName]();
 
         // Transizione dolce tra le schermate (rispetta prefers-reduced-motion via CSS)

@@ -1468,3 +1468,34 @@ html, body {
     padding: 4px 6px;
     line-height: 1;
 }
+
+/* --- Animazione Tricolore sul titolo (solo home dopo il login) ---
+   Riflesso verde/bianco/rosso che scorre sulle lettere di TECNOSISTEM
+   (animazione 4 scelta da Fabio, stessa della bozza di login). Attiva
+   solo quando il body ha la classe view-home (impostata da navigate()):
+   in login e nelle altre viste il titolo resta con il gradiente
+   oro/bianco di prima. Il gradiente ripete il tricolore due volte
+   (periodo = meta' dell'immagine); lo sweep va da 0% a 85.7% proprio
+   per coprire un periodo intero, cosi' il loop e' continuo senza salti. */
+@keyframes tricolore-sweep {
+    0% { background-position: 0% 50%; }
+    100% { background-position: 85.7% 50%; }
+}
+
+.view-home .logo-area h1 {
+    background: linear-gradient(90deg, #2fbf71 0%, #ffffff 16.7%, #e5484d 33.3%, #2fbf71 50%, #ffffff 66.7%, #e5484d 83.3%, #2fbf71 100%);
+    background-size: 240% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: tricolore-sweep 4.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .view-home .logo-area h1 {
+        animation: none;
+        background: none;
+        -webkit-text-fill-color: #ffffff;
+        color: #ffffff;
+    }
+}

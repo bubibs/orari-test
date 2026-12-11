@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '581b463a5d2c'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '2f8b8ee3c4e5'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -4817,6 +4817,9 @@ class App {
 
         if (!Views[viewName]) return;
         this.currentView = viewName;
+        // Animazione Tricolore sul titolo solo in home (dopo il login):
+        // il body porta la classe view-home solo in quella vista.
+        document.body.classList.toggle('view-home', viewName === 'home');
         this.root.innerHTML = Views[viewName]();
 
         // Transizione dolce tra le schermate (rispetta prefers-reduced-motion via CSS)
