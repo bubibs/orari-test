@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '1d1cb0ec2b25'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '7ed15e2c9abd'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -7913,6 +7913,34 @@ class App {
         container.appendChild(modalDiv);
     }
 
+    // Trova l'utente per una richiesta di reset password.
+    // Fallback admin legacy: nei browser in cui il primario locale porta
+    // ancora l'identita' legacy fabio.sandrini (con hash), mergeCloudUsers
+    // non importa la riga cloud bubibs ("Skipping admin user"), quindi la
+    // ricerca per 'bubibs' o 'bubibs@gmail.com' fallisce. Se
+    // l'identificatore e' un alias admin, la richiesta parte con il
+    // primario locale: il backend (v2.5) risolve l'utente dal foglio per
+    // id/username/email e legge l'email DAL FOGLIO, quindi la mail arriva
+    // a bubibs@gmail.com. Un identificatore non admin non si risolve mai
+    // al primario; un utente davvero inesistente resta non trovato.
+    // (Il primario usato come fallback deve essere a sua volta un utente
+    // admin: se il flag isPrimary fosse finito su un altro utente, il
+    // fallback non scatta e la richiesta resta "Utente non trovato".)
+    findUserForResetRequest(users, identifier) {
+        const idClean = (identifier || '').trim().toLowerCase();
+        const list = users || [];
+        const user = list.find(u =>
+            (u.email && u.email.trim().toLowerCase() === idClean) ||
+            (u.username && u.username.trim().toLowerCase() === idClean)
+        );
+        if (user) return user;
+        if (Auth.isAdminIdentifier && Auth.isAdminIdentifier(idClean)) {
+            const primary = list.find(u => u.isPrimary);
+            if (primary && Auth.isAdminUser && Auth.isAdminUser(primary)) return primary;
+        }
+        return null;
+    }
+
     async handleSubmitResetRequest(e) {
         e.preventDefault();
         const identifierRaw = document.getElementById('reset-req-identifier')?.value;
@@ -7942,10 +7970,7 @@ class App {
         }
 
         const users = Auth.getUsers();
-        const user = users.find(u =>
-            (u.email && u.email.trim().toLowerCase() === identifier) ||
-            (u.username && u.username.trim().toLowerCase() === identifier)
-        );
+        const user = this.findUserForResetRequest(users, identifier);
         if (!user) {
             this.showToast('Utente non trovato.', 'error');
             return;
