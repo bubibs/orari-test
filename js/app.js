@@ -3572,9 +3572,10 @@ class App {
         } else if (action.type === 'sync') {
             // Pulsante AI "Sincronizza Dati dal Cloud Ora": lancia la
             // sincronizzazione cloud vera (stessa di icona nuvola).
+            // Silenzioso: niente toast, l'icona cloud mostra lo spinner
+            // durante la sync e la spunta a sync riuscita.
             this.closeAIAssistant();
             this.sync();
-            this.showToast('Sincronizzazione cloud avviata.', 'info');
         } else if (action.type === 'user_menu') {
             // Pulsante AI "Apri Menu Profilo": apre il menu profilo; se
             // non c'è un utente loggato, porta alla schermata di accesso.
@@ -3902,8 +3903,8 @@ class App {
                 Auth.mergeCloudUsers(cloudUsers);
                 // Sincronizzazione utenti silenziosa: niente toast, il pulsante
                 // mostra già "Sincronizzazione..." e poi torna ad "Aggiorna Utenti".
-            } else {
-                this.showToast('Nessun utente trovato sul cloud.', 'info');
+                // Anche con zero utenti dal cloud non si mostra nulla: il
+                // pulsante torna normale e l'elenco resta quello locale.
             }
             this.renderUsersManagement();
         } catch (e) {
