@@ -692,7 +692,125 @@ function saveResetRequest(params) {
     sheet.appendRow(row);
   }
 
-  return ContentService.createTextOutput(JSON.stringify({success:true})).setMimeType(ContentService.MimeType.JSON);
+  // Password temporanea via email (v2.5): il server genera subito la
+  // temporanea, la imposta come nuova password dell'utente e la invia
+  // all'indirizzo registrato. Se non si riesce (utente non trovato,
+  // email mancante, errore di invio) la richiesta resta comunque
+  // registrata come pending e il flusso non si rompe: l'admin la vede
+  // nel pannello e puo' usare il pulsante "Password Temp" come prima.
+  let emailSent = false;
+  try {
+    emailSent = sendTempPasswordByEmail(ss, params);
+  } catch (e) {
+    emailSent = false;
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({success:true, emailSent: emailSent})).setMimeType(ContentService.MimeType.JSON);
+}
+
+// --- PASSWORD TEMPORANEA VIA EMAIL (v2.5) ---
+// Problema: se l'admin dimentica la password non puo' entrare per usare
+// il pulsante "Password Temp" del pannello. Ora la richiesta di reset
+// genera la temporanea lato server e la manda via email all'utente, che
+// rientra anche da sloggato; al primo accesso il modale obbligatorio
+// (flag needsPasswordChange) gli chiede una password personale.
+// MailApp.sendEmail richiede lo scope
+// https://www.googleapis.com/auth/script.send_mail: serve la
+// ri-autorizzazione al redeploy v2.5 (diverso dallo scope Gmail gia'
+// autorizzato per createDraft).
+
+// Stesso formato del pulsante admin (js/app.js generateTempPassword):
+// "Temp" + 6 caratteri base36. Sorgente casuale sicura: UUID v4 di
+// Apps Script, convertito da esadecimale a base36 (10 caratteri hex =
+// 40 bit, piu' che sufficienti per 6 cifre base36).
+function generateTempPasswordServer() {
+  var hex = Utilities.getUuid().replace(/-/g, '').slice(0, 10);
+  var num = parseInt(hex, 16);
+  var chars = '0123456789abcdefghijklmnopqrstuvwxyz';
+  var out = '';
+  for (var i = 0; i < 6; i++) {
+    out = chars[num % 36] + out;
+    num = Math.floor(num / 36);
+  }
+  return 'Temp' + out;
+}
+
+// SHA-256 esadecimale minuscolo, identico a Auth.hashPassword del client
+// (WebCrypto SHA-256 su byte UTF-8). computeDigest restituisce byte con
+// segno (-128..127): vanno normalizzati a 0..255 prima della conversione.
+function sha256Hex(text) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+  return digest.map(function(b) {
+    var v = b < 0 ? b + 256 : b;
+    return ('0' + v.toString(16)).slice(-2);
+  }).join('');
+}
+
+// Genera la temporanea, la imposta sull'utente (hash + flag
+// needsPasswordChange=true, via la logica esistente di saveUser) e la
+// invia via email all'indirizzo registrato sul foglio Users (fonte
+// autorevole: l'email passata dal client non viene usata come
+// destinatario). Restituisce true solo se l'email e' stata inviata.
+function sendTempPasswordByEmail(ss, params) {
+  var userId = String(params.userId || '');
+  var username = String(params.username || '').toLowerCase();
+  var emailParam = String(params.userEmail || '').toLowerCase();
+
+  var sheet = ss.getSheetByName(SHEET_USERS);
+  if (!sheet) return false;
+  var data = sheet.getDataRange().getValues();
+  if (!data || data.length < 2) return false;
+  var headers = data[0];
+  var idx = {};
+  headers.forEach(function(h, i) { idx[h] = i; });
+  if (idx.id === undefined || idx.email === undefined) return false;
+
+  var rowIndex = -1;
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    var matchId = userId && String(row[idx.id]) === userId;
+    var matchUsername = username && idx.username !== undefined && String(row[idx.username]).toLowerCase() === username;
+    var matchEmail = emailParam && String(row[idx.email]).toLowerCase() === emailParam;
+    if (matchId || matchUsername || matchEmail) { rowIndex = i; break; }
+  }
+  if (rowIndex < 0) return false;
+
+  var row = data[rowIndex];
+  var email = String(row[idx.email] || '').trim().toLowerCase();
+  if (!email) return false;
+
+  // Ricostruisce l'utente dalla riga e aggiorna solo password + flag.
+  // I booleani vanno normalizzati: il foglio puo' restituire booleani
+  // o stringhe ("TRUE"/"FALSE") e saveUser accetta solo true/'true'/1.
+  var user = {};
+  headers.forEach(function(h, i) { user[h] = row[i]; });
+  var toBool = function(v) { return v === true || v === 1 || String(v).toLowerCase() === 'true'; };
+  if (idx.isPrimary !== undefined) user.isPrimary = toBool(row[idx.isPrimary]);
+  if (idx.hasFaceId !== undefined) user.hasFaceId = toBool(row[idx.hasFaceId]);
+
+  var tempPwd = generateTempPasswordServer();
+  var tempHash = sha256Hex(tempPwd);
+  var displayName = user.name || user.username || '';
+  var subject = 'Orari TS — password temporanea';
+  var body = 'Ciao ' + displayName + ',\n\n' +
+    'hai chiesto il reset della password di Orari TS.\n\n' +
+    'La tua password temporanea è: ' + tempPwd + '\n\n' +
+    'Accedi con questa password: al primo accesso l\'app ti chiederà subito di sceglierne una personale.\n\n' +
+    'Se non hai chiesto tu il reset, ignora questa email e accedi comunque con la password temporanea qui sopra per cambiarla.\n\n' +
+    '— Orari TS (Tecnosistem)';
+
+  // Ordine importante: invia l'email PRIMA di cambiare la password.
+  // Se l'invio fallisce (es. quota o scope mail non autorizzato), la
+  // vecchia password resta valida e l'utente non resta bloccato con una
+  // temporanea mai ricevuta; l'errore risale a saveResetRequest, che
+  // registra comunque la richiesta e restituisce emailSent:false.
+  MailApp.sendEmail(email, subject, body);
+
+  // Solo dopo l'invio riuscito, imposta la nuova password + flag.
+  user.passwordHash = tempHash;
+  user.needsPasswordChange = true;
+  saveUser(user);
+  return true;
 }
 
 function getResetRequests(params) {

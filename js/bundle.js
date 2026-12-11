@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '452fa844b363'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '1d1cb0ec2b25'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -7894,7 +7894,7 @@ class App {
                     </button>
                 </div>
                 <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:16px; text-align:left;">
-                    Inserisci il tuo username registrato. L'amministratore riceverà la richiesta e ti fornirà una password temporanea per accedere e cambiarla.
+                    Inserisci il tuo username registrato. Ti invieremo una password temporanea via email all'indirizzo registrato, per accedere e cambiarla. La richiesta resta visibile anche all'amministratore.
                 </p>
                 <form onsubmit="app.handleSubmitResetRequest(event)">
                     <div class="form-group" style="text-align:left;">
@@ -7969,9 +7969,15 @@ class App {
             requestedAt: new Date().toISOString()
         };
 
+        // Il backend (v2.5) genera la password temporanea lato server e la
+        // invia via email all'indirizzo registrato: l'utente rientra anche
+        // da sloggato, senza aspettare l'admin. Con backend vecchio
+        // (emailSent assente) resta il messaggio precedente.
+        let emailSent = false;
         if (window.API && typeof window.API.saveResetRequest === 'function') {
             try {
-                await window.API.saveResetRequest(requestData);
+                const res = await window.API.saveResetRequest(requestData);
+                emailSent = !!(res && res.emailSent);
             } catch (err) {
                 console.warn('Errore salvataggio richiesta reset su cloud:', err);
             }
@@ -7983,7 +7989,11 @@ class App {
         localStorage.setItem('test_tecnosistem_reset_requests', JSON.stringify(localRequests));
 
         document.getElementById('reset-request-modal-overlay')?.remove();
-        this.showToast('Richiesta inviata all\'amministratore. Riceverai una password temporanea.', 'success');
+        if (emailSent) {
+            this.showToast('Richiesta inviata. Controlla la tua email: ti abbiamo mandato la password temporanea per accedere.', 'success');
+        } else {
+            this.showToast('Richiesta inviata all\'amministratore. Riceverai una password temporanea.', 'success');
+        }
         } finally {
             // Riabilita sempre il pulsante, anche in caso di errore.
             this.setButtonLoading(submitBtn, false);
