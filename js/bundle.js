@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '2f8b8ee3c4e5'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'bc996cb1f679'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -4645,13 +4645,16 @@ const Views = {
 
     login: () => `
         <div class="fade-in auth-wrapper">
+            <div class="login-hero">
+                <button type="button" class="login-logo-btn" onclick="app.restartTitleAnimation()" title="Rigioca l'animazione" aria-label="Logo Orari TS, tocca per far ripartire l'animazione della scritta">
+                    <img src="img/icon-512.png" alt="Orari TS" class="login-logo">
+                </button>
+                <p class="login-tagline">Orari, trasferte e report di lavoro: tutto in un unico posto, anche in viaggio.</p>
+            </div>
             <div class="auth-card">
                 <div class="auth-header">
-                    <div style="font-size:2.4rem; color:var(--primary); margin-bottom:8px;">
-                        <i class="ph ph-shield-check"></i>
-                    </div>
-                    <h2>Accedi ad Orari TS</h2>
-                    <p>Inserisci le tue credenziali aziendali</p>
+                    <h2>Bentornato</h2>
+                    <p>Accedi con il tuo account per compilare il report di oggi.</p>
                 </div>
 
                 <form onsubmit="app.handleLoginSubmit(event)">
@@ -4686,6 +4689,12 @@ const Views = {
                         Crea un nuovo account utente
                     </button>
                 </div>
+            </div>
+
+            <div class="login-quote">
+                <div class="quote-label">Frase del giorno</div>
+                <p id="daily-quote" class="quote-text">"Caricamento ispirazione..."</p>
+                <div id="quote-author" class="quote-author"></div>
             </div>
         </div>
     `,
@@ -4820,6 +4829,9 @@ class App {
         // Animazione Tricolore sul titolo solo in home (dopo il login):
         // il body porta la classe view-home solo in quella vista.
         document.body.classList.toggle('view-home', viewName === 'home');
+        // Restyling login (bozza approvata): sfondo blu morbido, logo
+        // grande e titolo Tricolore solo nella vista login.
+        document.body.classList.toggle('view-login', viewName === 'login');
         this.root.innerHTML = Views[viewName]();
 
         // Transizione dolce tra le schermate (rispetta prefers-reduced-motion via CSS)
@@ -4830,6 +4842,9 @@ class App {
 
         // Post-render lifecycle
         if (viewName === 'home') this.renderHomeDashboard();
+        // Frase del giorno anche nella pagina di login (stesso servizio
+        // della home: QuoteService, online, tradotta in italiano).
+        if (viewName === 'login') this.loadQuote();
         if (viewName === 'report') this.initReportForm(params);
         if (viewName === 'contacts') this.renderContacts();
         if (viewName === 'history') this.renderHistory();
@@ -4855,6 +4870,16 @@ class App {
             if (userBadge) userBadge.style.display = 'none';
             if (footer) footer.textContent = 'Tecnosistem';
         }
+    }
+
+    // Toccare il logo nella pagina di login fa ripartire l'animazione
+    // Tricolore della scritta (come nella bozza approvata).
+    restartTitleAnimation() {
+        const h1 = document.querySelector('.logo-area h1');
+        if (!h1) return;
+        h1.style.animation = 'none';
+        void h1.offsetWidth;
+        h1.style.animation = '';
     }
 
     togglePasswordVisibility(inputId, btn) {
@@ -5594,6 +5619,8 @@ class App {
             if (this.currentView === 'salary' && !this.showAnnual) this.renderSalary(document.getElementById('salary-month')?.value);
             // REFRESH HOME TO SHOW NEW QUOTE IMMEDIATELY
             if (this.currentView === 'home') this.loadQuote();
+            // Stesso aggiornamento per la frase del giorno in login.
+            if (this.currentView === 'login') this.loadQuote();
 
         } else {
             console.warn("Sync returned null or failed");

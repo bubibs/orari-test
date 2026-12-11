@@ -1499,3 +1499,194 @@ html, body {
         color: #ffffff;
     }
 }
+
+/* --- Restyling pagina di login (bozza approvata da Fabio, 11 dic 2026) ---
+   Stessa identita' blu/oro dell'app: sfondo blu morbido con gradienti che
+   si muovono piano, logo grande sopra la scritta, titolo TECNOSISTEM con
+   animazione Tricolore (come la bozza, keyframes shine della bozza),
+   frase del giorno sotto il modulo. Attivo solo quando il body ha la
+   classe view-login (impostata da navigate()): le altre viste restano
+   come prima. La frase arriva da QuoteService (online, tradotta in
+   italiano), mai scritta nel codice. */
+@keyframes login-bg-drift {
+    0% { background-position: 0% 0%, 82% 0%, 0% 100%; }
+    100% { background-position: 0% 0%, 70% 8%, 10% 88%; }
+}
+
+body.view-login {
+    background-color: #07182e;
+    background-image:
+        linear-gradient(155deg, #0a2a52 0%, #0b2547 42%, #07182e 100%),
+        radial-gradient(900px 560px at 82% -10%, rgba(46, 116, 214, .5), transparent 62%),
+        radial-gradient(760px 520px at -12% 96%, rgba(217, 169, 63, .16), transparent 60%);
+    background-size: 100% 100%, 140% 140%, 140% 140%;
+    animation: login-bg-drift 36s ease-in-out infinite alternate;
+}
+
+/* Texture a puntini, come nella bozza (molto leggera, non intercetta tocchi) */
+body.view-login::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background-image: radial-gradient(rgba(148, 190, 255, .13) 1px, transparent 1.4px);
+    background-size: 26px 26px;
+    opacity: .5;
+    -webkit-mask-image: radial-gradient(720px 520px at 24% 30%, #000 0%, transparent 75%);
+    mask-image: radial-gradient(720px 520px at 24% 30%, #000 0%, transparent 75%);
+}
+
+/* Titolo TECNOSISTEM in testata: Tricolore della bozza (shine 4.2s) */
+@keyframes login-shine {
+    0% { background-position: 115% 0; }
+    55%, 100% { background-position: -15% 0; }
+}
+
+.view-login .logo-area h1 {
+    font-family: 'Sora', 'Outfit', sans-serif;
+    background: linear-gradient(100deg, #f4f8ff 34%, #2fbf71 45%, #ffffff 50%, #e5484d 55%, #f4f8ff 66%);
+    background-size: 240% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: login-shine 4.2s ease-in-out infinite;
+}
+
+/* Logo grande sopra il modulo (icona gia' presente nel sito) */
+@keyframes login-floaty {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-7px); }
+}
+
+.login-hero {
+    text-align: center;
+    margin: 6px 0 20px;
+}
+
+.login-logo-btn {
+    background: none;
+    border: none;
+    border-radius: 28px;
+    padding: 0;
+    cursor: pointer;
+    outline-offset: 6px;
+}
+
+.login-logo-btn:focus-visible {
+    outline: 2px solid #f4d67c;
+}
+
+.login-logo {
+    width: clamp(128px, 17vw, 176px);
+    height: auto;
+    border-radius: 28px;
+    display: block;
+    filter: drop-shadow(0 22px 34px rgba(0, 0, 0, .45)) drop-shadow(0 0 26px rgba(217, 169, 63, .22));
+    animation: login-floaty 5.5s ease-in-out infinite;
+}
+
+.login-tagline {
+    margin: 18px auto 0;
+    color: #a9bdd6;
+    font-size: 1rem;
+    line-height: 1.55;
+    max-width: 46ch;
+}
+
+/* Frase del giorno nella pagina di login (stesso servizio della home) */
+.login-quote {
+    max-width: 520px;
+    margin: 30px auto 0;
+    padding: 18px 20px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, .045);
+    border: 1px solid rgba(148, 190, 255, .18);
+    text-align: left;
+}
+
+.quote-label {
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: #f4d67c;
+    margin-bottom: 8px;
+}
+
+.login-quote .quote-text {
+    font-style: normal;
+    font-size: 1.15rem;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+.login-quote .quote-author {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #7f96b4;
+    margin-top: 9px;
+}
+
+/* Modulo di login piu' curato (stesse funzioni, stessi campi) */
+.auth-card {
+    background: rgba(10, 32, 61, .72);
+    border: 1px solid rgba(148, 190, 255, .18);
+    border-radius: 28px;
+    padding: clamp(26px, 3.4vw, 40px);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 34px 70px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+
+.auth-header h2 {
+    font-family: 'Sora', 'Outfit', sans-serif;
+    font-size: 1.8rem;
+}
+
+.auth-card input[type="text"],
+.auth-card input[type="password"] {
+    min-height: 54px;
+    border-radius: 15px;
+    border: 1px solid rgba(148, 190, 255, .18);
+    background: rgba(4, 18, 36, .62);
+    font-weight: 600;
+}
+
+.auth-card input[type="text"]:focus,
+.auth-card input[type="password"]:focus {
+    border-color: rgba(217, 169, 63, .8);
+    box-shadow: 0 0 0 4px rgba(217, 169, 63, .16);
+}
+
+.auth-card .btn-primary {
+    min-height: 56px;
+    border-radius: 16px;
+    font-size: 1.05rem;
+    font-weight: 800;
+    letter-spacing: .02em;
+    color: #241a02;
+    background: linear-gradient(180deg, #f4d67c, #d9a93f);
+    box-shadow: 0 14px 30px rgba(217, 169, 63, .28), inset 0 1px 0 rgba(255, 255, 255, .65);
+}
+
+.auth-card .btn-primary:hover {
+    filter: brightness(1.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.view-login {
+        animation: none;
+    }
+    body.view-login::before {
+        display: none;
+    }
+    .view-login .logo-area h1 {
+        animation: none;
+        background: none;
+        -webkit-text-fill-color: #ffffff;
+        color: #ffffff;
+    }
+    .login-logo {
+        animation: none;
+    }
+}
