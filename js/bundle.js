@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = 'ba8156a6ab5c'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '5c86f1ce4f3b'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -6364,15 +6364,38 @@ class App {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
 
-        // Title
-        doc.setFontSize(18);
-        doc.setTextColor(40);
-        doc.text("Resoconto Interventi - Tecnosistem", 14, 22);
+        // --- Testata in stile sito: blu notte #0f172a, oro #FFD700 ---
+        const NAVY = [15, 23, 42];
+        const GOLD = [255, 215, 0];
+        const pageWidth = doc.internal.pageSize.getWidth();
+        // Banda blu notte a tutta larghezza
+        doc.setFillColor(...NAVY);
+        doc.rect(0, 0, pageWidth, 26, 'F');
+        // Titolo TECNOSISTEM in oro
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(20);
+        doc.setTextColor(...GOLD);
+        doc.text('TECNOSISTEM', 14, 12);
+        // Sottotitolo THE ITALIAN JOB in oro, spaziato
+        doc.setFontSize(8);
+        doc.text('THE ITALIAN JOB', 14, 19, { charSpace: 2.2 });
+        // Striscia tricolore sul bordo inferiore della banda (richiama il sito)
+        const stripeY = 26, stripeH = 1.2, stripeW = pageWidth / 3;
+        doc.setFillColor(47, 191, 113); doc.rect(0, stripeY, stripeW, stripeH, 'F');
+        doc.setFillColor(255, 255, 255); doc.rect(stripeW, stripeY, stripeW, stripeH, 'F');
+        doc.setFillColor(229, 72, 77); doc.rect(stripeW * 2, stripeY, stripeW, stripeH, 'F');
 
-        doc.setFontSize(11);
-        doc.setTextColor(100);
-        doc.text(title, 14, 30);
-        doc.text(`Generato il: ${new Date().toLocaleDateString('it-IT')}`, 14, 36);
+        // Titolo del report e meta
+        const _pdfUser = Auth.getCurrentUser();
+        const _pdfUserName = _pdfUser ? _pdfUser.name : 'Fabio Sandrini';
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(13);
+        doc.setTextColor(...NAVY);
+        doc.text(title, 14, 34);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Utente: ${_pdfUserName}   ·   Generato il: ${new Date().toLocaleDateString('it-IT')}`, 14, 40);
 
         // Prepare Table Data & Calculate Hours Breakdown
         const parseNum = (v) => {
@@ -6510,9 +6533,9 @@ class App {
             theme: 'grid',
             // Le note devono andare a capo dentro la cella, mai uscirne.
             styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak', valign: 'top' },
-            headStyles: { fillColor: [22, 163, 74] }, // Greenish header
+            headStyles: { fillColor: [15, 23, 42], textColor: [255, 215, 0], fontStyle: 'bold', fontSize: 8.5 }, // Blu notte + oro, come il sito
             columnStyles: { 6: { cellWidth: 'auto', overflow: 'linebreak' } },
-            alternateRowStyles: { fillColor: [240, 240, 240] }
+            alternateRowStyles: { fillColor: [245, 247, 250] }
         });
 
         // Totals Calculations
@@ -6542,7 +6565,7 @@ class App {
         // Header inside Box
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9.5);
-        doc.setTextColor(22, 163, 74);
+        doc.setTextColor(...NAVY);
         const periodTitle = scope === 'month' ? 'Riepilogo Ore Mese' : 'Riepilogo Ore Anno';
         doc.text(periodTitle, boxX + 4, boxY + 6);
 
@@ -6553,8 +6576,9 @@ class App {
         doc.text("Totale Ore:", boxX + 4, boxY + 12.5);
         doc.text(`${totaleComplessivo.toFixed(1)} h`, boxX + 110, boxY + 12.5, { align: 'right' });
 
-        // Divider Line
-        doc.setDrawColor(226, 232, 240);
+        // Divider Line (oro, come il sito)
+        doc.setDrawColor(...GOLD);
+        doc.setLineWidth(0.5);
         doc.line(boxX + 4, boxY + 15, boxX + 111, boxY + 15);
 
         // Breakdown items
@@ -6608,6 +6632,20 @@ class App {
         doc.setLineWidth(0.4);
         doc.line(signX, boxY + 23, signX + 48, boxY + 23);
 
+        // Piè di pagina su ogni pagina: riga oro + TECNOSISTEM, utente, periodo, numero pagina
+        const totalPages = doc.getNumberOfPages();
+        for (let p = 1; p <= totalPages; p++) {
+            doc.setPage(p);
+            doc.setDrawColor(...GOLD);
+            doc.setLineWidth(0.4);
+            doc.line(14, 287, pageWidth - 14, 287);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(100, 116, 139);
+            doc.text('TECNOSISTEM — The Italian Job', 14, 291);
+            doc.text(`${_pdfUserName}  ·  ${title}  ·  Pagina ${p} di ${totalPages}`, pageWidth - 14, 291, { align: 'right' });
+        }
+
         return { doc, filename, title, monthName, year, selectedValue,
             totals: { totale: totaleComplessivo, ordinarie: totaleOrdinarie, ferie: totaleFerie, ot25: totaleOt25, ot50: totaleOt50, altreAssenze: totaleAltreAssenze, giorni: filtered.length } };
     }
@@ -6627,9 +6665,12 @@ class App {
     // strano" (le righe "A: ..." e "Oggetto: ..." finivano come testo nel
     // corpo e il destinatario andava scritto a mano). La bozza vera la crea
     // lo script Google con GmailApp: il PDF va su in base64 e la bozza
-    // nasce nella Gmail di Fabio, con allegato. Finche' lo script nuovo
-    // non e' distribuito (passaggio in attesa), la bozza non si puo' creare
-    // e la modale offre i due ripieghi che funzionano davvero.
+    // nasce nella Gmail di Fabio, con allegato. La bozza vive
+    // nell'account Gmail di Fabio: e' visibile anche in Mail di iPhone
+    // sotto Gmail → Bozze. Fabio usa Mail, non l'app Gmail: il pulsante
+    // "Apri la bozza in Gmail" resta solo come opzione secondaria.
+    // Finche' lo script nuovo non e' distribuito (passaggio in attesa),
+    // la bozza non si puo' creare e la modale offre i due ripieghi che funzionano davvero.
     // Destinatario predefinito: amministrazione@tecnosistem.com, la Simona
     // (Capelli, Amministrazione Tecnosistem) a cui Fabio manda gia' i
     // report mensili — verificato dalla mail inviata il 3 dic 2026.
@@ -6673,7 +6714,7 @@ class App {
                     </button>
                 </div>
                 <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:16px; text-align:left;">
-                    Si apre una bozza email gia' pronta con il PDF allegato: ti basta premere Invia. Puoi cambiare destinatario, oggetto e messaggio.
+                    Creo una bozza email già pronta con il PDF allegato nel tuo account Gmail: la trovi anche in Mail (iPhone) sotto Gmail → Bozze, ti basta premere Invia. Puoi cambiare destinatario, oggetto e messaggio.
                 </p>
                 <div class="form-group" style="text-align:left;">
                     <label>Destinatario</label>
@@ -6758,9 +6799,10 @@ class App {
                     card.innerHTML = `
                         <div style="text-align:center; padding:10px 0;">
                             <i class="ph ph-check-circle text-gold" style="font-size:2.6rem;"></i>
-                            <h3 style="margin:12px 0 6px; color:var(--text);">Bozza pronta in Gmail</h3>
-                            <p style="font-size:0.9rem; color:var(--text-muted);">Destinatario: <strong style="color:var(--text);">${to}</strong><br>Allegato: ${result.filename}<br>Ti basta premere Invia.</p>
-                            <a class="btn btn-primary" href="${draftUrl}" target="_blank" rel="noopener" style="text-decoration:none; margin-top:12px;">
+                            <h3 style="margin:12px 0 6px; color:var(--text);">Bozza pronta</h3>
+                            <p style="font-size:0.95rem; color:var(--text);">Bozza creata. La trovi nel tuo account Gmail, anche in Mail (iPhone) sotto Gmail → Bozze: è già completa, devi solo premere Invia.</p>
+                            <p style="font-size:0.9rem; color:var(--text-muted);">Destinatario: <strong style="color:var(--text);">${to}</strong><br>Allegato: ${result.filename}</p>
+                            <a class="btn btn-secondary" href="${draftUrl}" target="_blank" rel="noopener" style="text-decoration:none; margin-top:12px;">
                                 <i class="ph ph-envelope-open"></i> Apri la bozza in Gmail
                             </a>
                             <button type="button" class="btn" style="background:rgba(255,255,255,0.1); margin-top:10px;" onclick="app.closePDFSendModal()">Chiudi</button>
