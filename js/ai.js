@@ -781,8 +781,12 @@ export const AI = {
         const missing = [];
         for (let d = 1; d <= maxDay; d++) {
             const dateObj = new Date(year, month, d);
-            const dayOfWeek = dateObj.getDay();
-            if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+            // Giorni lavorativi soltanto: lun-ven, festivita' italiane
+            // escluse come i weekend (non richiedono compilazione).
+            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+                ? Festivita.isGiornoLavorativo(dateObj)
+                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
+            if (isWorkDay) {
                 if (!reportedDays.has(d)) {
                     const dStr = String(d).padStart(2, '0');
                     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
@@ -1019,8 +1023,13 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
         const signupDateStr = this._signupDateStr(user);
         for (let d = 1; d <= maxDay; d++) {
-            const dayOfWeek = new Date(year, month, d).getDay();
-            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) {
+            // Giorni lavorativi soltanto: lun-ven, festivita' italiane
+            // escluse come i weekend (non richiedono compilazione).
+            const dateObj = new Date(year, month, d);
+            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+                ? Festivita.isGiornoLavorativo(dateObj)
+                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
+            if (isWorkDay && !reportedDays.has(d)) {
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
                 if (signupDateStr && dateStr < signupDateStr) continue;
                 missingDays++;

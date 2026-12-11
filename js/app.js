@@ -65,7 +65,8 @@ const Views = {
                 <div class="card">
                     <div class="form-group text-center">
                         <label>Data</label>
-                        <input type="date" name="date" required id="field-date">
+                        <input type="date" name="date" required id="field-date" onchange="app.onReportDateChange()">
+                        <div id="festivita-hint" style="font-size:0.85rem; margin-top:6px; min-height:1.2em;"></div>
                     </div>
 
                     <div class="form-group">
@@ -1120,8 +1121,11 @@ class App {
         });
 
         // 3. Alert Logic (Missing Report for TODAY + PAST WORK DAYS)
-        const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
-        const isTodayWorkDay = (dayOfWeek >= 1 && dayOfWeek <= 5);
+        // Giorno lavorativo = lun-ven e non festivo (Festivita, come i
+        // weekend: le festivita' italiane non richiedono compilazione).
+        const isTodayWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+            ? Festivita.isGiornoLavorativo(now)
+            : (now.getDay() >= 1 && now.getDay() <= 5);
         const isTodayMissing = isTodayWorkDay && !existingDates.has(todayStr);
 
         // Find missing past workdays (Mon-Fri)
@@ -1167,9 +1171,11 @@ class App {
                 break;
             }
 
-            const dow = checkD.getDay();
-            // Monday to Friday only
-            if (dow >= 1 && dow <= 5) {
+            // Giorni lavorativi soltanto (lun-ven, festività italiane
+            // escluse come i weekend: non richiedono compilazione).
+            if (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo
+                ? Festivita.isGiornoLavorativo(checkD)
+                : (checkD.getDay() >= 1 && checkD.getDay() <= 5)) {
                 if (!existingDates.has(dateStrCheck)) {
                     const rawWd = checkD.toLocaleDateString('it-IT', { weekday: 'short' });
                     const wdCap = rawWd.charAt(0).toUpperCase() + rawWd.slice(1);
@@ -1589,6 +1595,34 @@ class App {
             if (depSel) depSel.value = 'Europe/Rome';
             if (arrSel) arrSel.value = 'Europe/Rome';
             this.calculateHours();
+        }
+        this.updateFestivitaHint();
+    }
+
+    // Quando cambia la data del report: ricalcola le ore e aggiorna
+    // la nota festivita' (se la data e' un giorno rosso).
+    onReportDateChange() {
+        this.calculateHours();
+        this.updateFestivitaHint();
+    }
+
+    // Nota sotto la data del report: se il giorno e' una festivita'
+    // italiana, lo dice in rosso — il report non e' obbligatorio, ma
+    // resta compilabile (es. straordinario in un festivo).
+    updateFestivitaHint() {
+        const hint = document.getElementById('festivita-hint');
+        if (!hint) return;
+        const dateVal = document.getElementById('field-date')?.value || '';
+        let nome = null;
+        try {
+            if (typeof Festivita !== 'undefined' && Festivita.nomeFestivita) {
+                nome = Festivita.nomeFestivita(dateVal);
+            }
+        } catch (e) { nome = null; }
+        if (nome) {
+            hint.innerHTML = `<span style="color:#f87171; font-weight:600;">🎉 ${nome} — Festività: giorno non lavorativo, il report non è obbligatorio.</span><br><span style="color:#aaa;">Se hai lavorato (es. straordinario) puoi compilarlo lo stesso.</span>`;
+        } else {
+            hint.innerHTML = '';
         }
     }
 
@@ -2608,11 +2642,22 @@ class App {
         const mainTitle = isAbsence ? (r.notes || 'Assenza Generica') : r.location;
         const mainTitleColor = isAbsence ? '#f87171' : 'inherit'; // Red title for absence
 
+        // Marcatore festivita': se il report e' di un giorno festivo
+        // italiano, lo segnala in rosso (giorno non lavorativo, ma il
+        // report resta compilabile — es. straordinario in un festivo).
+        let festivitaTag = '';
+        try {
+            if (r.date && typeof Festivita !== 'undefined' && Festivita.nomeFestivita) {
+                const nomeFest = Festivita.nomeFestivita(r.date);
+                if (nomeFest) festivitaTag = ` <span style="color:#f87171; font-size:0.8rem; font-weight:600;">🎉 ${nomeFest}</span>`;
+            }
+        } catch (e) { /* marcatore non disponibile: card invariata */ }
+
         return `
             <div class="card" style="border-left: 4px solid ${borderColor};">
                 <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
                     <div style="display:flex; align-items:center; gap:10px;">
-                        <strong class="text-gold" style="font-size:1.1rem;">${dateDisplay}</strong>
+                        <strong class="text-gold" style="font-size:1.1rem;">${dateDisplay}</strong>${festivitaTag}
                          ${r.synced ? '<i class="ph ph-check-circle" style="color:#22c55e; font-size:0.8rem"></i>' : '<i class="ph ph-circle" style="color:#aaa; font-size:0.8rem"></i>'}
                     </div>
                     <span class="badge ${badgeClass}">${badgeLabel}</span>

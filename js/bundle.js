@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '429461ae1f43'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '8f2f7b8485b6'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -2017,6 +2017,120 @@ const Store = {
 };
 
 
+    // === MODULE: FESTIVITA ===
+// --- Festivita' italiane (giorni rossi) ---
+// Festivita' nazionali italiane, fisse + Pasquetta (lunedi' dell'Angelo,
+// calcolata dalla Pasqua con il computus gregoriano: deterministico,
+// nessun fetch online, valido per qualsiasi anno).
+// Un giorno festivo e' un giorno NON lavorativo: non viene mai segnalato
+// come mancante (home, AI, promemoria 18:00) e non richiede compilazione.
+// La compilazione resta comunque possibile (es. straordinario in un festivo).
+// Niente santo patrono: solo festività nazionali.
+// Esposto come globale (window/globalThis).Festivita perche' il bundle
+// concatena i moduli in un'unica IIFE.
+const Festivita = (function () {
+    'use strict';
+
+    // Festivita' fisse: [mese (1-12), giorno, nome]
+    const FESTE_FISSE = [
+        [1, 1, 'Capodanno'],
+        [1, 6, 'Epifania'],
+        [4, 25, 'Festa della Liberazione'],
+        [5, 1, 'Festa dei Lavoratori'],
+        [6, 2, 'Festa della Repubblica'],
+        [8, 15, 'Ferragosto'],
+        [11, 1, 'Ognissanti'],
+        [12, 8, 'Immacolata Concezione'],
+        [12, 25, 'Natale'],
+        [12, 26, 'Santo Stefano']
+    ];
+
+    // Pasqua (domenica) con l'algoritmo gregoriano di Meeus/Butcher.
+    // Ritorna una Date locale a mezzanotte. Verificata: 2025-04-20,
+    // 2026-04-05, 2027-03-28.
+    function pasqua(anno) {
+        const a = anno % 19;
+        const b = Math.floor(anno / 100);
+        const c = anno % 100;
+        const d = Math.floor(b / 4);
+        const e = b % 4;
+        const f = Math.floor((b + 8) / 25);
+        const g = Math.floor((b - f + 1) / 3);
+        const h = (19 * a + b - d - g + 15) % 30;
+        const i = Math.floor(c / 4);
+        const k = c % 4;
+        const l = (32 + 2 * e + 2 * i - h - k) % 7;
+        const m = Math.floor((a + 11 * h + 22 * l) / 451);
+        const mese = Math.floor((h + l - 7 * m + 114) / 31); // 3 = marzo, 4 = aprile
+        const giorno = ((h + l - 7 * m + 114) % 31) + 1;
+        return new Date(anno, mese - 1, giorno);
+    }
+
+    // Lunedi' dell'Angelo (Pasquetta): il giorno dopo Pasqua.
+    function pasquetta(anno) {
+        const p = pasqua(anno);
+        return new Date(p.getFullYear(), p.getMonth(), p.getDate() + 1);
+    }
+
+    // Normalizza l'input a { anno, mese, giorno } (ora locale, niente
+    // trappola UTC di new Date('yyyy-MM-dd')). Accetta Date oppure
+    // stringa 'yyyy-MM-dd'. Ritorna null se l'input non e' valido.
+    function _parti(data) {
+        if (data instanceof Date) {
+            if (isNaN(data.getTime())) return null;
+            return { anno: data.getFullYear(), mese: data.getMonth() + 1, giorno: data.getDate() };
+        }
+        if (typeof data === 'string') {
+            const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(data.trim());
+            if (!m) return null;
+            return { anno: parseInt(m[1], 10), mese: parseInt(m[2], 10), giorno: parseInt(m[3], 10) };
+        }
+        return null;
+    }
+
+    // Nome della festivita' per la data, o null se non e' festivo.
+    function nomeFestivita(data) {
+        const p = _parti(data);
+        if (!p) return null;
+        for (let i = 0; i < FESTE_FISSE.length; i++) {
+            const f = FESTE_FISSE[i];
+            if (f[0] === p.mese && f[1] === p.giorno) return f[2];
+        }
+        const pq = pasquetta(p.anno);
+        if (pq.getMonth() + 1 === p.mese && pq.getDate() === p.giorno) return 'Pasquetta';
+        return null;
+    }
+
+    function isFestivita(data) {
+        return nomeFestivita(data) !== null;
+    }
+
+    // Giorno lavorativo = lun-ven e non festivo. E' il criterio unico
+    // per i giorni mancanti (home, AI, promemoria 18:00): weekend e
+    // festivita' sono trattati allo stesso modo, come giorni in cui
+    // non si lavora.
+    function isGiornoLavorativo(data) {
+        const p = _parti(data);
+        if (!p) return false;
+        const d = new Date(p.anno, p.mese - 1, p.giorno);
+        const dow = d.getDay(); // 0 = dom, 6 = sab
+        if (dow === 0 || dow === 6) return false;
+        return nomeFestivita(data) === null;
+    }
+
+    return {
+        FESTE_FISSE: FESTE_FISSE,
+        pasqua: pasqua,
+        pasquetta: pasquetta,
+        isFestivita: isFestivita,
+        nomeFestivita: nomeFestivita,
+        isGiornoLavorativo: isGiornoLavorativo
+    };
+})();
+
+if (typeof globalThis !== 'undefined') globalThis.Festivita = Festivita;
+
+
     // === MODULE: VIAGGIO ===
 // --- Viaggio trasferta estero: partenza/arrivo con fuso orario ---
 // Il report normale ha una sola data e solo ora inizio/fine, senza fuso:
@@ -3045,8 +3159,12 @@ const AI = {
         const missing = [];
         for (let d = 1; d <= maxDay; d++) {
             const dateObj = new Date(year, month, d);
-            const dayOfWeek = dateObj.getDay();
-            if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+            // Giorni lavorativi soltanto: lun-ven, festivita' italiane
+            // escluse come i weekend (non richiedono compilazione).
+            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+                ? Festivita.isGiornoLavorativo(dateObj)
+                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
+            if (isWorkDay) {
                 if (!reportedDays.has(d)) {
                     const dStr = String(d).padStart(2, '0');
                     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${dStr}`;
@@ -3283,8 +3401,13 @@ Rispondi sempre in italiano, in modo cordiale, chiaro e professionale. Se l'uten
         const reportedDays = new Set(monthReports.map(r => parseInt(r.date.split('-')[2], 10)));
         const signupDateStr = this._signupDateStr(user);
         for (let d = 1; d <= maxDay; d++) {
-            const dayOfWeek = new Date(year, month, d).getDay();
-            if (dayOfWeek !== 0 && dayOfWeek !== 6 && !reportedDays.has(d)) {
+            // Giorni lavorativi soltanto: lun-ven, festivita' italiane
+            // escluse come i weekend (non richiedono compilazione).
+            const dateObj = new Date(year, month, d);
+            const isWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+                ? Festivita.isGiornoLavorativo(dateObj)
+                : (dateObj.getDay() !== 0 && dateObj.getDay() !== 6);
+            if (isWorkDay && !reportedDays.has(d)) {
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
                 if (signupDateStr && dateStr < signupDateStr) continue;
                 missingDays++;
@@ -3902,6 +4025,13 @@ const PushReminder = {
     },
 
     isWorkDay(date) {
+        // Giorno lavorativo = lun-ven e non festivo italiano (Festivita,
+        // come i weekend: le festivita' non richiedono compilazione e il
+        // promemoria 18:00 non parte). Fallback lun-ven se il modulo
+        // festivita' non e' caricato.
+        if (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo) {
+            return Festivita.isGiornoLavorativo(date || new Date());
+        }
         const day = (date || new Date()).getDay(); // 0=dom, 6=sab
         return day >= 1 && day <= 5;
     },
@@ -4386,7 +4516,8 @@ const Views = {
                 <div class="card">
                     <div class="form-group text-center">
                         <label>Data</label>
-                        <input type="date" name="date" required id="field-date">
+                        <input type="date" name="date" required id="field-date" onchange="app.onReportDateChange()">
+                        <div id="festivita-hint" style="font-size:0.85rem; margin-top:6px; min-height:1.2em;"></div>
                     </div>
 
                     <div class="form-group">
@@ -5441,8 +5572,11 @@ class App {
         });
 
         // 3. Alert Logic (Missing Report for TODAY + PAST WORK DAYS)
-        const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
-        const isTodayWorkDay = (dayOfWeek >= 1 && dayOfWeek <= 5);
+        // Giorno lavorativo = lun-ven e non festivo (Festivita, come i
+        // weekend: le festivita' italiane non richiedono compilazione).
+        const isTodayWorkDay = (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo)
+            ? Festivita.isGiornoLavorativo(now)
+            : (now.getDay() >= 1 && now.getDay() <= 5);
         const isTodayMissing = isTodayWorkDay && !existingDates.has(todayStr);
 
         // Find missing past workdays (Mon-Fri)
@@ -5488,9 +5622,11 @@ class App {
                 break;
             }
 
-            const dow = checkD.getDay();
-            // Monday to Friday only
-            if (dow >= 1 && dow <= 5) {
+            // Giorni lavorativi soltanto (lun-ven, festività italiane
+            // escluse come i weekend: non richiedono compilazione).
+            if (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo
+                ? Festivita.isGiornoLavorativo(checkD)
+                : (checkD.getDay() >= 1 && checkD.getDay() <= 5)) {
                 if (!existingDates.has(dateStrCheck)) {
                     const rawWd = checkD.toLocaleDateString('it-IT', { weekday: 'short' });
                     const wdCap = rawWd.charAt(0).toUpperCase() + rawWd.slice(1);
@@ -5910,6 +6046,34 @@ class App {
             if (depSel) depSel.value = 'Europe/Rome';
             if (arrSel) arrSel.value = 'Europe/Rome';
             this.calculateHours();
+        }
+        this.updateFestivitaHint();
+    }
+
+    // Quando cambia la data del report: ricalcola le ore e aggiorna
+    // la nota festivita' (se la data e' un giorno rosso).
+    onReportDateChange() {
+        this.calculateHours();
+        this.updateFestivitaHint();
+    }
+
+    // Nota sotto la data del report: se il giorno e' una festivita'
+    // italiana, lo dice in rosso — il report non e' obbligatorio, ma
+    // resta compilabile (es. straordinario in un festivo).
+    updateFestivitaHint() {
+        const hint = document.getElementById('festivita-hint');
+        if (!hint) return;
+        const dateVal = document.getElementById('field-date')?.value || '';
+        let nome = null;
+        try {
+            if (typeof Festivita !== 'undefined' && Festivita.nomeFestivita) {
+                nome = Festivita.nomeFestivita(dateVal);
+            }
+        } catch (e) { nome = null; }
+        if (nome) {
+            hint.innerHTML = `<span style="color:#f87171; font-weight:600;">🎉 ${nome} — Festività: giorno non lavorativo, il report non è obbligatorio.</span><br><span style="color:#aaa;">Se hai lavorato (es. straordinario) puoi compilarlo lo stesso.</span>`;
+        } else {
+            hint.innerHTML = '';
         }
     }
 
@@ -6929,11 +7093,22 @@ class App {
         const mainTitle = isAbsence ? (r.notes || 'Assenza Generica') : r.location;
         const mainTitleColor = isAbsence ? '#f87171' : 'inherit'; // Red title for absence
 
+        // Marcatore festivita': se il report e' di un giorno festivo
+        // italiano, lo segnala in rosso (giorno non lavorativo, ma il
+        // report resta compilabile — es. straordinario in un festivo).
+        let festivitaTag = '';
+        try {
+            if (r.date && typeof Festivita !== 'undefined' && Festivita.nomeFestivita) {
+                const nomeFest = Festivita.nomeFestivita(r.date);
+                if (nomeFest) festivitaTag = ` <span style="color:#f87171; font-size:0.8rem; font-weight:600;">🎉 ${nomeFest}</span>`;
+            }
+        } catch (e) { /* marcatore non disponibile: card invariata */ }
+
         return `
             <div class="card" style="border-left: 4px solid ${borderColor};">
                 <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
                     <div style="display:flex; align-items:center; gap:10px;">
-                        <strong class="text-gold" style="font-size:1.1rem;">${dateDisplay}</strong>
+                        <strong class="text-gold" style="font-size:1.1rem;">${dateDisplay}</strong>${festivitaTag}
                          ${r.synced ? '<i class="ph ph-check-circle" style="color:#22c55e; font-size:0.8rem"></i>' : '<i class="ph ph-circle" style="color:#aaa; font-size:0.8rem"></i>'}
                     </div>
                     <span class="badge ${badgeClass}">${badgeLabel}</span>

@@ -1036,6 +1036,39 @@ function isReminderEnabled(ss, userId, primaryUserId, currentMonth) {
   return uid !== '' && uid === primaryUserId;
 }
 
+// --- Festivita' italiane (giorni rossi) ---
+// Stesse festivita' del modulo client js/festivita.js: 10 fisse nazionali
+// + Pasquetta (lunedi' dell'Angelo, dal computus gregoriano della Pasqua).
+// Il promemoria 18:00 non parte nei giorni festivi, come nei weekend.
+// NOTA: questa e' la copia nel repo; per andare live serve il redeploy
+// (nuova versione, stesso deployment) come per la v2.6 — il backend live
+// non cambia finche' non viene ridistribuito.
+function pasquaIT_(anno) {
+  var a = anno % 19, b = Math.floor(anno / 100), c = anno % 100;
+  var d = Math.floor(b / 4), e = b % 4;
+  var f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  var h = (19 * a + b - d - g + 15) % 30;
+  var i = Math.floor(c / 4), k = c % 4;
+  var l = (32 + 2 * e + 2 * i - h - k) % 7;
+  var m = Math.floor((a + 11 * h + 22 * l) / 451);
+  var mese = Math.floor((h + l - 7 * m + 114) / 31); // 3 = marzo, 4 = aprile
+  var giorno = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(anno, mese - 1, giorno);
+}
+
+function isFestivitaIT_(data) {
+  var d = (data instanceof Date) ? data : new Date(data);
+  if (isNaN(d.getTime())) return false;
+  var mese = d.getMonth() + 1, giorno = d.getDate();
+  var fisse = [[1, 1], [1, 6], [4, 25], [5, 1], [6, 2], [8, 15], [11, 1], [12, 8], [12, 25], [12, 26]];
+  for (var i = 0; i < fisse.length; i++) {
+    if (fisse[i][0] === mese && fisse[i][1] === giorno) return true;
+  }
+  var pq = pasquaIT_(d.getFullYear());
+  pq.setDate(pq.getDate() + 1); // Pasquetta
+  return pq.getMonth() + 1 === mese && pq.getDate() === giorno;
+}
+
 function sendDailyReminders() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
@@ -1044,6 +1077,11 @@ function sendDailyReminders() {
   if (day === 0 || day === 6) {
     Logger.log("PUSH: oggi e' fine settimana, nessun promemoria.");
     return { success: true, sent: 0, skipped: 'weekend' };
+  }
+  // Festivita' italiane (giorni rossi): niente promemoria, come i weekend.
+  if (isFestivitaIT_(now)) {
+    Logger.log("PUSH: oggi e' festivita' italiana, nessun promemoria.");
+    return { success: true, sent: 0, skipped: 'festivita' };
   }
   const todayStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
   // Data come la vede l'utente nel testo della notifica: dd-mm-yyyy.

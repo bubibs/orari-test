@@ -56,6 +56,13 @@ const PushReminder = {
     },
 
     isWorkDay(date) {
+        // Giorno lavorativo = lun-ven e non festivo italiano (Festivita,
+        // come i weekend: le festivita' non richiedono compilazione e il
+        // promemoria 18:00 non parte). Fallback lun-ven se il modulo
+        // festivita' non e' caricato.
+        if (typeof Festivita !== 'undefined' && Festivita.isGiornoLavorativo) {
+            return Festivita.isGiornoLavorativo(date || new Date());
+        }
         const day = (date || new Date()).getDay(); // 0=dom, 6=sab
         return day >= 1 && day <= 5;
     },
