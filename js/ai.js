@@ -267,6 +267,26 @@ export const AI = {
             return { from: fullDates[0], to: fullDates[0], label: `il ${this._fmtDateIT(fullDates[0])}` };
         }
 
+        // Date gg/mm o gg-mm senza anno ("21/09", "21-09"): giorno
+        // singolo dell'anno corrente. Il lookahead evita di riprendere
+        // il gg/mm di una data completa (gia' gestita sopra).
+        const shortDates = [];
+        const reDM = /(\d{1,2})[\/\-.](\d{1,2})(?![\/\-.]\d)/g;
+        while ((m = reDM.exec(nq))) {
+            const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+            if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12 && dd <= this._lastDayOfMonth(ty, mm)) {
+                shortDates.push(`${ty}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`);
+            }
+        }
+        if (shortDates.length >= 2) {
+            const from = shortDates[0] <= shortDates[1] ? shortDates[0] : shortDates[1];
+            const to = shortDates[0] <= shortDates[1] ? shortDates[1] : shortDates[0];
+            return { from, to, label: labelRange(from, to) };
+        }
+        if (shortDates.length === 1) {
+            return { from: shortDates[0], to: shortDates[0], label: `il ${this._fmtDateIT(shortDates[0])}` };
+        }
+
         // Menzioni di mesi (nomi lunghi prima, poi abbreviazioni)
         const months = this._monthNames();
         const alt = months.map(([name]) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
@@ -294,8 +314,22 @@ export const AI = {
         }
         if (mentions.length === 1) {
             const a = mentions[0];
+            // "il 21 settembre": il giorno vince sul mese. Una data
+            // precisa non deve MAI diventare un totale mensile (bug
+            // 21 settembre 2026: rispondeva con il totale di settembre).
+            // Giorno non valido per quel mese ("31 settembre"): si ignora
+            // e resta il mese intero.
+            const lastDay = this._lastDayOfMonth(year, parseInt(a.num, 10));
+            const day = (a.day && a.day >= 1 && a.day <= lastDay) ? a.day : null;
+            if (day) {
+                const d = `${year}-${a.num}-${String(day).padStart(2, '0')}`;
+                if (hasDa || hasOggi) {
+                    return { from: d, to: today, label: labelRange(d, today) };
+                }
+                return { from: d, to: d, label: `il ${this._fmtDateIT(d)}` };
+            }
             if (hasDa || hasOggi) {
-                const from = `${year}-${a.num}-${String(a.day || 1).padStart(2, '0')}`;
+                const from = `${year}-${a.num}-01`;
                 return { from, to: today, label: labelRange(from, today) };
             }
             return this._monthRange(year, a.num);
@@ -395,6 +429,13 @@ export const AI = {
             const parsed = this.parseReportFromText(nq);
             if (parsed) return { kind: 'compile', parsed, range, loc };
         }
+        // "Dove ho lavorato il 21 settembre?": luogo di un giorno preciso
+        // (o elenco per un periodo). Non deve mai diventare un totale
+        // mensile: ha la precedenza su "ore" (la domanda contiene
+        // "lavorato"). Prima di 'missing'/'hours'.
+        if (R([/\bdove\b/]) && R([/\blavorat/, /\bstato\b/, /\bstata\b/, /\blavoro\b/])) {
+            return { kind: 'where', range, loc };
+        }
         if (R([/\bmancan/, /\bmanca\b/, /\bbuchi\b/, /\bdimenticat/, /\bvuot/, /\banomali/])) {
             return { kind: 'missing', month: monthOf(), range, loc };
         }
@@ -482,6 +523,77 @@ export const AI = {
         return this._monthRange(parseInt(cm.split('-')[0], 10), cm.split('-')[1]);
     },
 
+    // Perche' un giorno singolo non ha report: festivo, weekend o
+    // giorno lavorativo mancante. Risposta precisa, mai un totale.
+    _dayWithoutReportText(dateStr, dataset) {
+        const d = this._fmtDateIT(dateStr);
+        if (typeof Festivita !== 'undefined' && Festivita.nomeFestivita) {
+            const name = Festivita.nomeFestivita(dateStr);
+            if (name) return `🎉 **Il ${d} era ${name}**, festività: giorno non lavorativo, quindi nessun report.`;
+        }
+        const parts = dateStr.split('-').map(Number);
+        const dow = new Date(parts[0], parts[1] - 1, parts[2]).getDay();
+        const nomi = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+        if (dow === 0 || dow === 6) {
+            return `📅 **Il ${d} era ${nomi[dow]}**, giorno non lavorativo (weekend): nessun report.`;
+        }
+        const missing = this.computeMissingDays(dataset.rows, dateStr.slice(0, 7), dataset.signupDate);
+        if (missing.includes(dateStr)) {
+            return `⚠️ **Il ${d} non hai compilato il report**: è un giorno lavorativo mancante.`;
+        }
+        return `Il ${d} non c'è nessun report registrato.`;
+    },
+
+    // "Dove ho lavorato il 21 settembre?": luogo (e ore) di quel giorno.
+    // Per un periodo: elenco dei giorni con luogo. Mai un totale mensile
+    // quando la domanda indica un giorno preciso.
+    _answerWhere(parsed, dataset) {
+        const clar = this._locationClarification(parsed, dataset);
+        if (clar) return clar;
+        const range = parsed.range || this._defaultRange(parsed, dataset);
+        const rows = this._filterRows(dataset, range, parsed.loc);
+        const isSingleDay = !!(range && range.from === range.to);
+        if (!rows.length) {
+            if (isSingleDay) {
+                // Con filtro luogo: quel giorno c'e' un report altrove?
+                const loc = parsed.loc;
+                if (loc && loc.status === 'ok') {
+                    const dayRows = this._filterRows(dataset, range, null);
+                    if (dayRows.length) {
+                        return { text: `Il ${this._fmtDateIT(range.from)} hai lavorato presso **${dayRows[0].location}**, non presso **${loc.location}**.`, source: 'locale' };
+                    }
+                }
+                return { text: this._dayWithoutReportText(range.from, dataset), source: 'locale' };
+            }
+            return { text: `Non trovo report ${range.label}.`, source: 'locale' };
+        }
+        if (isSingleDay) {
+            const r = rows[0];
+            const d = this._fmtDateIT(range.from);
+            if (rows.length === 1) {
+                if (r.absence) {
+                    return { text: `🏖️ **Il ${d} eri in ${r.absence}** (${this._fmtHours(r.hours)}h, ${r.location}).`, source: 'locale' };
+                }
+                const ot = (r.ot25 + r.ot50) > 0
+                    ? `, di cui ${this._fmtHours(r.ot25 + r.ot50)}h di straordinario`
+                    : (r.otLegacy > 0 ? `, di cui ${this._fmtHours(r.otLegacy)}h di straordinario` : '');
+                const typeLabel = r.type === 'sede' ? 'in sede' : r.type;
+                return { text: `📍 **Il ${d} hai lavorato presso ${r.location || 'Tecnosistem'}** (${typeLabel}, ${this._fmtHours(r.hours)}h${ot}).`, source: 'locale' };
+            }
+            return {
+                text: `📍 **Il ${d} hai lavorato in ${rows.length} posti:**\n\n` +
+                      rows.map(x => `• ${x.location} · ${this._fmtHours(x.hours)}h${x.absence ? ` (${x.absence})` : ''}`).join('\n'),
+                source: 'locale'
+            };
+        }
+        return {
+            text: `**Dove hai lavorato ${range.label}:**\n\n` +
+                  this._dayList(rows, { showLocation: true }) +
+                  `\n\n**Totale: ${this._fmtHours(rows.reduce((s, r) => s + r.hours, 0))}h in ${rows.length} giorn${rows.length === 1 ? 'o' : 'i'}.**`,
+            source: 'locale'
+        };
+    },
+
     _answerHours(parsed, dataset) {
         const clar = this._locationClarification(parsed, dataset);
         if (clar) return clar;
@@ -490,6 +602,13 @@ export const AI = {
         const loc = parsed.loc;
         const where = loc && loc.status === 'ok' ? ` presso **${loc.location}**` : loc && loc.status === 'sede' ? ' in sede' : '';
         if (!rows.length) {
+            // Giorno singolo senza report: si dice il motivo preciso
+            // (festivo, weekend, giorno mancante), non un generico
+            // "non trovo ore". Con filtro luogo resta il messaggio
+            // specifico di quel luogo.
+            if (range && range.from === range.to && !(loc && loc.status === 'ok')) {
+                return { text: this._dayWithoutReportText(range.from, dataset), source: 'locale' };
+            }
             return { text: `Non trovo ore${where} ${range.label}. Controlla il luogo o il periodo: nei tuoi dati ci sono **${(dataset.locations || []).join(', ') || 'nessun luogo registrato'}**.`, source: 'locale' };
         }
         const total = rows.reduce((s, r) => s + r.hours, 0);
@@ -708,6 +827,7 @@ export const AI = {
     answerLocally(parsed, dataset, settings) {
         switch (parsed.kind) {
             case 'hours': return this._answerHours(parsed, dataset);
+            case 'where': return this._answerWhere(parsed, dataset);
             case 'overtime': return this._answerOvertime(parsed, dataset);
             case 'missing': return this._answerMissing(parsed, dataset);
             case 'summary': return this._answerSummary(parsed, dataset);
@@ -836,7 +956,7 @@ export const AI = {
 
         // Domande sui dati: calcolo deterministico ed esatto, con o
         // senza chiave Gemini (la precisione non dipende dal modello).
-        const dataKinds = ['hours', 'overtime', 'missing', 'summary', 'ferie', 'malattia', 'permessi', 'trasferte', 'rates', 'salary'];
+        const dataKinds = ['hours', 'where', 'overtime', 'missing', 'summary', 'ferie', 'malattia', 'permessi', 'trasferte', 'rates', 'salary'];
         if (parsed && dataKinds.includes(parsed.kind)) {
             const res = this.answerLocally(parsed, dataset, settings);
             this.addToHistory('user', query);
