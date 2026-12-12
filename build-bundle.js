@@ -10,6 +10,7 @@ const files = [
     'api.js',
     'store.js',
     'festivita.js',
+    'calendario.js',
     'viaggio.js',
     'ai.js',
     'quotes.js',

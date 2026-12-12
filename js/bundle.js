@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '38a0d2307037'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '8e01df4b028b'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -2152,6 +2152,158 @@ const Festivita = (function () {
 })();
 
 if (typeof globalThis !== 'undefined') globalThis.Festivita = Festivita;
+
+
+    // === MODULE: CALENDARIO ===
+// --- Vista calendario mensile dello Storico ---
+// Logica pura di classificazione dei giorni (12 dic 2026, richiesta
+// Fabio, anteprima approvata): il calendario e' una vista in piu' dello
+// Storico, la lista resta la vista principale e predefinita. Nessun dato
+// nuovo salvato: si legge dai report gia' sincronizzati dell'utente
+// loggato (Store.getReports li isola gia' per utente, admin incluso) e
+// dalle festivita' italiane di js/festivita.js (caricato prima di questo
+// modulo nel bundle).
+//
+// Stati di un giorno:
+//   sede / trasferta / smart / assenza : report presente (tipo del report)
+//   festivo  : festivita' italiana senza report (giorno rosso)
+//   mancante : giorno lavorativo (lun-ven, non festivo) di oggi o passato,
+//              dalla registrazione in poi, senza report: stessa regola di
+//              home e AI (giorni prima della registrazione mai mancanti,
+//              il giorno di registrazione si' se non compilato)
+//   weekend  : sabato/domenica senza report (neutro, mai mancante)
+//   futuro   : giorno lavorativo futuro senza report (mai mancante)
+//   neutro   : giorno lavorativo prima della registrazione (mai mancante)
+//
+// Esposto come globale (window/globalThis).Calendario perche' il bundle
+// concatena i moduli in un'unica IIFE (stesso schema di Festivita).
+const Calendario = (function () {
+    'use strict';
+
+    // Rilevamento assenza: stessa logica della card in lista
+    // (App.renderReportCard in js/app.js), cosi' calendario e lista
+    // classificano un report allo stesso modo. Se cambia li', va
+    // aggiornata anche qui.
+    function isAssenzaReport(r) {
+        if (!r) return false;
+        const typeNorm = String(r.type || '').trim().toUpperCase();
+        const noteLower = String(r.notes || '').toLowerCase();
+        let isAbsence = r.absence === true || String(r.absence) === 'true' ||
+            (r.absence && r.absence !== '') || typeNorm === 'ASSENZA';
+        if (!isAbsence && (noteLower.includes('ferie') || noteLower.includes('malattia') ||
+            noteLower.includes('permesso') || noteLower.includes('mutua') ||
+            noteLower.includes('lutto') || noteLower.includes('infortunio'))) {
+            isAbsence = true;
+        }
+        return isAbsence;
+    }
+
+    // Tipo di un report per il colore del giorno: stessi tipi e stessi
+    // colori dei badge della lista (sede blu, trasferta giallo, smart
+    // verde, assenza rosso).
+    function tipoReport(r) {
+        if (isAssenzaReport(r)) return 'assenza';
+        const typeNorm = String((r && r.type) || '').trim().toUpperCase();
+        if (typeNorm.includes('TRASFERTA')) return 'trasferta';
+        if (typeNorm.includes('SMART')) return 'smart';
+        return 'sede';
+    }
+
+    function _festivita() {
+        return (typeof globalThis !== 'undefined' && globalThis.Festivita) ? globalThis.Festivita : null;
+    }
+
+    // Classifica un singolo giorno.
+    //   dateStr        'yyyy-MM-dd' del giorno
+    //   reportsDelGiorno  report dell'utente loggato per quel giorno
+    //   oggiStr        'yyyy-MM-dd' di oggi (ora locale)
+    //   signupDateStr  'yyyy-MM-dd' di registrazione, o null se ignota
+    //                  (utenti vecchi senza createdAt: come in home,
+    //                  nessun taglio pre-registrazione)
+    // Ritorna { date, giorno, stato, nomeFestivita, isToday, reports }.
+    function classificaGiorno(dateStr, reportsDelGiorno, oggiStr, signupDateStr) {
+        const parts = String(dateStr || '').split('-').map(Number);
+        const anno = parts[0], mese = parts[1], giorno = parts[2];
+        const reports = Array.isArray(reportsDelGiorno) ? reportsDelGiorno : [];
+        const fest = _festivita();
+        const nomeFestivita = (fest && fest.nomeFestivita) ? fest.nomeFestivita(dateStr) : null;
+        const dow = new Date(anno, mese - 1, giorno).getDay(); // 0 = dom, 6 = sab
+        const isWeekend = (dow === 0 || dow === 6);
+
+        let stato;
+        if (reports.length > 0) {
+            // Report presente: vince il tipo del report, anche in un
+            // festivo o nel weekend (es. straordinario). Con piu' report
+            // lo stesso giorno decide il primo; il dettaglio li elenca
+            // tutti.
+            stato = tipoReport(reports[0]);
+        } else if (nomeFestivita) {
+            stato = 'festivo';
+        } else if (isWeekend) {
+            stato = 'weekend';
+        } else if (dateStr > oggiStr) {
+            stato = 'futuro';
+        } else if (signupDateStr && dateStr < signupDateStr) {
+            stato = 'neutro';
+        } else {
+            stato = 'mancante';
+        }
+
+        return {
+            date: dateStr,
+            giorno: giorno,
+            stato: stato,
+            nomeFestivita: nomeFestivita,
+            isToday: dateStr === oggiStr,
+            reports: reports
+        };
+    }
+
+    // Costruisce il mese: settimane da lunedi' a domenica, celle vuote
+    // (null) prima del giorno 1 e dopo l'ultimo giorno.
+    //   anno, mese     mese da mostrare (mese 1-12)
+    //   reports        tutti i report dell'utente loggato (qualsiasi mese)
+    //   oggiStr, signupDateStr  come in classificaGiorno
+    // Ritorna { anno, mese, settimane: [[cella|null x7], ...] }.
+    function costruisciMese(anno, mese, reports, oggiStr, signupDateStr) {
+        const prefix = anno + '-' + String(mese).padStart(2, '0') + '-';
+        const perGiorno = {};
+        (Array.isArray(reports) ? reports : []).forEach(r => {
+            if (r && typeof r.date === 'string' && r.date.startsWith(prefix)) {
+                if (!perGiorno[r.date]) perGiorno[r.date] = [];
+                perGiorno[r.date].push(r);
+            }
+        });
+
+        const giorniNelMese = new Date(anno, mese, 0).getDate();
+        // Colonna del giorno 1 con settimane lun-dom: lunedi' = 0.
+        const primoDow = new Date(anno, mese - 1, 1).getDay(); // 0 = dom
+        const blanksIniziali = (primoDow + 6) % 7;
+
+        const celle = [];
+        for (let i = 0; i < blanksIniziali; i++) celle.push(null);
+        for (let g = 1; g <= giorniNelMese; g++) {
+            const dateStr = prefix + String(g).padStart(2, '0');
+            celle.push(classificaGiorno(dateStr, perGiorno[dateStr] || [], oggiStr, signupDateStr));
+        }
+        while (celle.length % 7 !== 0) celle.push(null);
+
+        const settimane = [];
+        for (let i = 0; i < celle.length; i += 7) {
+            settimane.push(celle.slice(i, i + 7));
+        }
+        return { anno: anno, mese: mese, settimane: settimane };
+    }
+
+    return {
+        isAssenzaReport: isAssenzaReport,
+        tipoReport: tipoReport,
+        classificaGiorno: classificaGiorno,
+        costruisciMese: costruisciMese
+    };
+})();
+
+if (typeof globalThis !== 'undefined') globalThis.Calendario = Calendario;
 
 
     // === MODULE: VIAGGIO ===
@@ -4928,7 +5080,7 @@ const Views = {
                     <p class="text-muted" style="font-size:0.85rem; margin:0 0 14px;">Scarica il riepilogo dei report o invialo ad Amministrazione.</p>
                     <div class="form-group">
                         <label>Mese</label>
-                        <input type="month" id="export-month" value="${currentMonth}">
+                        <input type="month" id="export-month" value="${currentMonth}" onchange="app.onExportMonthChange(this.value)">
                     </div>
                     <div style="display:flex; flex-direction:column; gap:10px;">
                         <button class="btn btn-primary" onclick="app.exportPDF('month')">
@@ -4944,8 +5096,22 @@ const Views = {
                 </div>
             </div>
             <h2 class="text-center text-gold mt-2 mb-4">Storico</h2>
+            <!-- Interruttore Lista / Calendario (12 dic 2026, anteprima
+                 approvata): la lista resta la vista principale e
+                 predefinita, il calendario mensile e' una vista in piu'. -->
+            <div class="history-view-toggle" role="tablist" aria-label="Vista Storico">
+                <button type="button" id="history-toggle-lista" class="history-toggle-btn active" onclick="app.setHistoryViewMode('lista')">
+                    <i class="ph ph-list"></i> Lista
+                </button>
+                <button type="button" id="history-toggle-calendario" class="history-toggle-btn" onclick="app.setHistoryViewMode('calendario')">
+                    <i class="ph ph-calendar"></i> Calendario
+                </button>
+            </div>
             <div id="history-list">
                 <!-- Rendered JS -->
+            </div>
+            <div id="history-calendar" style="display:none;">
+                <!-- Rendered JS: calendario mensile + dettaglio giorno -->
             </div>
             <div id="pagination-controls" style="display:none; justify-content:center; align-items:center; gap:8px; margin-top:20px; padding:10px 0;"></div>
         </div>
@@ -5141,6 +5307,13 @@ class App {
         this.currentView = 'home';
         this.editReportId = null;
         this.showAnnual = false;
+        // Storico: la lista resta la vista principale e predefinita;
+        // il calendario mensile e' una vista in piu' (12 dic 2026,
+        // anteprima approvata da Fabio). La scelta vale per la sessione:
+        // a ogni riavvio dell'app si riparte dalla lista.
+        this.historyViewMode = 'lista';
+        this.historyCalMonth = null;    // 'yyyy-MM' mostrato nel calendario
+        this.historyCalSelected = null; // 'yyyy-MM-dd' selezionato
         this.init();
     }
 
@@ -7552,7 +7725,18 @@ class App {
     }
 
     renderHistory() {
+        // Vista calendario: stessa pagina, stesso Storico, mese a colpo
+        // d'occhio. La lista qui sotto resta invariata e predefinita.
+        this.syncHistoryViewToggle();
+        if (this.historyViewMode === 'calendario') {
+            this.renderHistoryCalendar();
+            return;
+        }
+        const calEl = document.getElementById('history-calendar');
+        if (calEl) calEl.style.display = 'none';
+
         const container = document.getElementById('history-list');
+        if (container) container.style.display = '';
         const paginationState = this.getPaginationState();
         const currentPage = paginationState.currentPage;
         const pageSize = paginationState.pageSize;
@@ -7678,6 +7862,207 @@ class App {
             this.renderHistory();
             API._post('deleteReport', { id });
         }
+    }
+
+    // --- Storico: vista calendario mensile ---
+    // Interruttore Lista/Calendario: la lista resta principale e
+    // predefinita, il calendario e' una vista in piu' (anteprima
+    // approvata da Fabio il 12 dic 2026). Solo client: legge i report
+    // gia' sincronizzati dell'utente loggato (Store.getReports li isola
+    // per utente, admin incluso) e le festivita' di js/festivita.js;
+    // la classificazione dei giorni sta in js/calendario.js.
+    syncHistoryViewToggle() {
+        const btnLista = document.getElementById('history-toggle-lista');
+        const btnCal = document.getElementById('history-toggle-calendario');
+        if (btnLista) btnLista.classList.toggle('active', this.historyViewMode !== 'calendario');
+        if (btnCal) btnCal.classList.toggle('active', this.historyViewMode === 'calendario');
+    }
+
+    setHistoryViewMode(mode) {
+        this.historyViewMode = (mode === 'calendario') ? 'calendario' : 'lista';
+        this.renderHistory();
+    }
+
+    // La selezione mese del PDF e il mese del calendario restano
+    // coerenti: cambiando il campo Mese, il calendario si sposta li'.
+    onExportMonthChange(value) {
+        if (!value) return;
+        this.historyCalMonth = value;
+        this.historyCalSelected = null;
+        if (this.historyViewMode === 'calendario') this.renderHistoryCalendar();
+    }
+
+    historyCalNav(delta) {
+        const base = this.historyCalMonth || this._localDateStr(new Date()).slice(0, 7);
+        const parts = base.split('-').map(Number);
+        const d = new Date(parts[0], parts[1] - 1 + delta, 1);
+        this.historyCalMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        this.historyCalSelected = null;
+        this.renderHistoryCalendar();
+    }
+
+    selectHistoryDay(dateStr) {
+        this.historyCalSelected = dateStr;
+        this.renderHistoryCalendar();
+    }
+
+    // Data locale 'yyyy-MM-dd' (niente trappola UTC di toISOString).
+    _localDateStr(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    // Giorno di registrazione dell'utente loggato, stessa regola della
+    // home: i giorni prima non sono mai mancanti, il giorno stesso si'
+    // se non compilato. Senza createdAt (utenti vecchi) nessun taglio.
+    _historySignupDateStr() {
+        try {
+            const me = (typeof Auth !== 'undefined' && Auth.getCurrentUser) ? Auth.getCurrentUser() : null;
+            if (me && me.createdAt) {
+                const sd = new Date(me.createdAt);
+                if (!isNaN(sd.getTime())) return this._localDateStr(sd);
+            }
+        } catch (e) { /* createdAt non disponibile: comportamento invariato */ }
+        return null;
+    }
+
+    renderHistoryCalendar() {
+        const calEl = document.getElementById('history-calendar');
+        if (!calEl) return;
+        const listEl = document.getElementById('history-list');
+        if (listEl) listEl.style.display = 'none';
+        const paginationControls = document.getElementById('pagination-controls');
+        if (paginationControls) paginationControls.style.display = 'none';
+        calEl.style.display = '';
+
+        const now = new Date();
+        const oggiStr = this._localDateStr(now);
+        const exportInput = document.getElementById('export-month');
+        if (!this.historyCalMonth) {
+            this.historyCalMonth = (exportInput && exportInput.value) || oggiStr.slice(0, 7);
+        }
+        // Calendario e selezione mese del PDF sempre sullo stesso mese.
+        if (exportInput && exportInput.value !== this.historyCalMonth) {
+            exportInput.value = this.historyCalMonth;
+        }
+        const parts = this.historyCalMonth.split('-').map(Number);
+        const anno = parts[0], mese = parts[1];
+        const reports = Store.getReports();
+        const signupDateStr = this._historySignupDateStr();
+        const monthData = Calendario.costruisciMese(anno, mese, reports, oggiStr, signupDateStr);
+
+        const monthLabelRaw = new Date(anno, mese - 1, 1)
+            .toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+        const monthLabel = monthLabelRaw.charAt(0).toUpperCase() + monthLabelRaw.slice(1);
+
+        const weekdays = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom']
+            .map(g => `<span>${g}</span>`).join('');
+
+        const cellsHtml = monthData.settimane.flat().map(cell => {
+            if (!cell) return '<div class="cal-cell cal-blank" aria-hidden="true"></div>';
+            const classes = ['cal-cell', 'cal-' + cell.stato];
+            if (cell.isToday) classes.push('cal-today');
+            if (this.historyCalSelected === cell.date) classes.push('cal-selected');
+            // Report in un festivo: resta il colore del report, ma il
+            // numero del giorno e' rosso (giorno rosso).
+            if (cell.nomeFestivita && cell.reports.length > 0) classes.push('cal-festivo-report');
+            const dot = cell.reports.length > 0
+                ? '<span class="cal-dot"></span>'
+                : '<span class="cal-dot cal-dot-empty"></span>';
+            return `<button type="button" class="${classes.join(' ')}" onclick="app.selectHistoryDay('${cell.date}')" aria-label="${cell.date}">
+                <span class="cal-day-num">${cell.giorno}</span>${dot}
+            </button>`;
+        }).join('');
+
+        const legend = `
+            <div class="cal-legend">
+                <span class="cal-legend-item"><span class="cal-legend-dot cal-dot-sede"></span>Sede</span>
+                <span class="cal-legend-item"><span class="cal-legend-dot cal-dot-trasferta"></span>Trasferta</span>
+                <span class="cal-legend-item"><span class="cal-legend-dot cal-dot-smart"></span>Smart</span>
+                <span class="cal-legend-item"><span class="cal-legend-dot cal-dot-assenza"></span>Ferie/Assenza</span>
+                <span class="cal-legend-item"><span class="cal-legend-festivo">8</span>Festivo</span>
+                <span class="cal-legend-item"><span class="cal-legend-mancante"></span>Mancante</span>
+            </div>`;
+
+        let detailHtml = '<p class="text-center text-muted cal-detail-hint">Tocca un giorno per vedere il dettaglio.</p>';
+        if (this.historyCalSelected) {
+            const selReports = reports.filter(r => r.date === this.historyCalSelected);
+            const selCell = Calendario.classificaGiorno(this.historyCalSelected, selReports, oggiStr, signupDateStr);
+            detailHtml = this.renderHistoryDayDetail(selCell);
+        }
+
+        calEl.innerHTML = `
+            <div class="card cal-card">
+                <div class="cal-header">
+                    <button type="button" class="btn cal-nav-btn" onclick="app.historyCalNav(-1)" aria-label="Mese precedente">
+                        <i class="ph ph-chevron-left"></i>
+                    </button>
+                    <div class="cal-month-label">${monthLabel}</div>
+                    <button type="button" class="btn cal-nav-btn" onclick="app.historyCalNav(1)" aria-label="Mese successivo">
+                        <i class="ph ph-chevron-right"></i>
+                    </button>
+                </div>
+                <div class="cal-weekdays">${weekdays}</div>
+                <div class="cal-grid">${cellsHtml}</div>
+                ${legend}
+            </div>
+            <div id="history-day-detail">${detailHtml}</div>
+        `;
+    }
+
+    // Dettaglio del giorno toccato nel calendario: se ci sono report,
+    // le stesse card della lista (Modifica/Elimina inclusi); se manca,
+    // spiega perche' e offre la compilazione con il form esistente
+    // (navigate('report', { date }), come le pillole della home).
+    renderHistoryDayDetail(cell) {
+        const parts = cell.date.split('-').map(Number);
+        const d = new Date(parts[0], parts[1] - 1, parts[2]);
+        const labelRaw = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        const label = labelRaw.charAt(0).toUpperCase() + labelRaw.slice(1);
+        const heading = `<h3 class="cal-detail-title">${label}${cell.nomeFestivita ? ` <span class="cal-detail-festivo">🎉 ${cell.nomeFestivita}</span>` : ''}</h3>`;
+
+        if (cell.reports.length > 0) {
+            return heading + cell.reports.map(r => this.renderReportCard(r)).join('');
+        }
+
+        let text = '';
+        let btnLabel = null;
+        let btnClass = 'btn-primary';
+        switch (cell.stato) {
+            case 'mancante':
+                text = cell.isToday
+                    ? 'Non hai ancora compilato il report di oggi.'
+                    : 'Report mancante per questo giorno.';
+                btnLabel = cell.isToday ? 'Compila oggi' : 'Compila report';
+                break;
+            case 'festivo':
+                text = 'Giorno non lavorativo: il report non è obbligatorio.';
+                btnLabel = 'Compila comunque';
+                btnClass = 'btn-secondary';
+                break;
+            case 'weekend':
+                text = 'Fine settimana: nessun report richiesto.';
+                btnLabel = 'Compila comunque';
+                btnClass = 'btn-secondary';
+                break;
+            case 'futuro':
+                text = 'Giorno futuro: nessun report ancora.';
+                btnLabel = 'Compila report';
+                btnClass = 'btn-secondary';
+                break;
+            default: // neutro: prima della registrazione
+                text = 'Prima della registrazione: nessun report richiesto.';
+                break;
+        }
+
+        return `
+            ${heading}
+            <div class="card cal-detail-card">
+                <p class="cal-detail-text">${text}</p>
+                ${btnLabel ? `<button type="button" class="btn ${btnClass}" onclick="app.navigate('report', { date: '${cell.date}' })">
+                    <i class="ph ph-calendar-plus"></i> ${btnLabel}
+                </button>` : ''}
+            </div>
+        `;
     }
 
     // --- Salary Page ---
