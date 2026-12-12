@@ -2015,3 +2015,71 @@ html, body {
     color: var(--text-muted);
     margin-bottom: 14px;
 }
+
+/* --- Storico: riquadro saldo ferie/permessi (12 dic 2026) ---
+   In cima allo Storico, sopra Lista/Calendario. Blu notte e oro,
+   stessa identita' del sito. */
+.leave-balance-card {
+    padding: 16px;
+    margin-bottom: 16px;
+}
+
+.leave-balance-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--primary);
+    margin-bottom: 10px;
+}
+
+.leave-balance-cols {
+    display: flex;
+    gap: 12px;
+}
+
+.leave-balance-col {
+    flex: 1;
+    min-width: 0;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--radius-md);
+    padding: 12px;
+}
+
+.leave-balance-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.leave-balance-value {
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--primary);
+    margin: 4px 0;
+}
+
+.leave-balance-missing {
+    font-size: 1.1rem;
+    color: var(--text-muted);
+}
+
+.leave-balance-detail {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    line-height: 1.45;
+}
+
+.leave-balance-from {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-top: 10px;
+}
+
+.leave-balance-invite {
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+    margin: 0;
+}

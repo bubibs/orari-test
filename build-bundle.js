@@ -11,6 +11,7 @@ const files = [
     'store.js',
     'festivita.js',
     'calendario.js',
+    'saldo-ferie.js',
     'viaggio.js',
     'ai.js',
     'quotes.js',

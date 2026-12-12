@@ -287,6 +287,33 @@ export const Store = {
         return this._getSettingsMap();
     },
 
+    // Campi saldo ferie/permessi dell'utente loggato: non sono valori
+    // "del mese" come lo stipendio, quindi si risolvono per campo
+    // dall'ultima riga (mese piu' recente, 'default' per ultima) che li
+    // definisce. Campo mai inserito = assente nell'oggetto restituito
+    // (diverso da uno 0 esplicito, che resta 0): il riquadro nello
+    // Storico invita a inserirlo invece di mostrare un numero falso.
+    getLeaveSettings() {
+        const FIELDS = ['leaveBalanceStartMonth', 'vacationInitialHours',
+            'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
+        const all = this._getSettingsMap();
+        const months = Object.keys(all)
+            .filter(k => /^\d{4}-\d{2}$/.test(k))
+            .sort().reverse();
+        const sources = months.map(k => all[k]);
+        if (all['default']) sources.push(all['default']);
+        const out = {};
+        FIELDS.forEach(field => {
+            for (const src of sources) {
+                if (src && src[field] !== undefined && src[field] !== null && src[field] !== '') {
+                    out[field] = src[field];
+                    break;
+                }
+            }
+        });
+        return out;
+    },
+
     // Upload in sospeso: vero quando le impostazioni sono state salvate solo
     // in locale perche' il backend non distingue ancora gli utenti.
     hasPendingSettings() {
@@ -495,7 +522,9 @@ export const Store = {
                     Object.keys(val).forEach(k => {
                         // addComunaleScaglioni è una stringa codificata
                         // ("15000:0.76;..."): parseFloat la rovinerebbe.
-                        if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        // leaveBalanceStartMonth e' un mese "YYYY-MM":
+                        // parseFloat lo ridurrebbe all'anno.
+                        if (k === 'addComunaleScaglioni' || k === 'leaveBalanceStartMonth') { parsedVal[k] = String(val[k] || ''); return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
                     });
@@ -526,7 +555,9 @@ export const Store = {
                         Object.keys(val).forEach(k => {
                             // addComunaleScaglioni è una stringa codificata
                             // ("15000:0.76;..."): parseFloat la rovinerebbe.
-                            if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                            // leaveBalanceStartMonth e' un mese "YYYY-MM":
+                        // parseFloat lo ridurrebbe all'anno.
+                        if (k === 'addComunaleScaglioni' || k === 'leaveBalanceStartMonth') { parsedVal[k] = String(val[k] || ''); return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;
                         });

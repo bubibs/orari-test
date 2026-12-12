@@ -248,6 +248,10 @@ const Views = {
                 </div>
             </div>
             <h2 class="text-center text-gold mt-2 mb-4">Storico</h2>
+            <!-- Saldo ferie/permessi (12 dic 2026, richiesta Fabio):
+                 riquadro in cima allo Storico, sopra Lista/Calendario.
+                 "Prova a metterlo lì, poi al massimo lo spostiamo." -->
+            <div id="leave-balance"></div>
             <!-- Interruttore Lista / Calendario (12 dic 2026, anteprima
                  approvata): la lista resta la vista principale e
                  predefinita, il calendario mensile e' una vista in piu'. -->
@@ -322,6 +326,16 @@ const Views = {
                         <small style="font-size:0.75rem; color:var(--text-muted);">Alle 18:00 dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
                         <div id="push-status" style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;"></div>
                         <button type="button" class="btn btn-sm" onclick="app.enablePushNotifications()" style="margin-top:6px; width:auto;">Attiva notifiche</button>
+                    </div>
+
+                    <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
+                        <label>Ferie e permessi (saldo nello Storico)</label>
+                        <small style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:8px;">Inserisci le ore già accantonate e il mese a cui si riferiscono: il riquadro in cima allo Storico calcola le ore residue (accantonate + maturate − usate nei report). Le ore maturate al mese sono valori di partenza modificabili: correggili se il tuo contratto ne prevede altri.</small>
+                        <div class="form-group"><label>Ore ferie già accantonate</label><input type="number" name="vacationInitialHours" step="0.01" min="0" placeholder="es. 80"></div>
+                        <div class="form-group"><label>Ore permessi già accantonate</label><input type="number" name="permitInitialHours" step="0.01" min="0" placeholder="es. 24"></div>
+                        <div class="form-group"><label>Mese di riferimento</label><input type="month" name="leaveBalanceStartMonth"></div>
+                        <div class="form-group"><label>Ore ferie maturate al mese</label><input type="number" name="vacationAccrualMonthly" step="0.01" min="0"></div>
+                        <div class="form-group"><label>Ore permessi maturate al mese</label><input type="number" name="permitAccrualMonthly" step="0.01" min="0"></div>
                     </div>
 
                     <div class="form-group">
@@ -1393,7 +1407,14 @@ class App {
         const all = Store.getAllSettingsRaw ? Store.getAllSettingsRaw() : {};
         Object.keys(all).forEach(m => {
             if ((m === 'default' || /^\d{4}-\d{2}$/.test(m)) && all[m] && typeof all[m] === 'object') {
-                API._post('saveSettings', { month: m, ...all[m] });
+                // Mai mandare i campi ferie/permessi vuoti: il backend li
+                // scriverebbe come 0 azzerando un saldo gia' inserito.
+                const row = { ...all[m] };
+                ['leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours',
+                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    if (row[k] === undefined || row[k] === null || row[k] === '') delete row[k];
+                });
+                API._post('saveSettings', { month: m, ...row });
             }
         });
         Store.clearPendingSettings();
@@ -2876,7 +2897,49 @@ class App {
         `;
     }
 
+    // Riquadro saldo ferie/permessi in cima allo Storico (sopra
+    // l'interruttore Lista/Calendario, in entrambe le viste): ore
+    // residue con dettaglio iniziali + maturate − usate. Se il saldo
+    // iniziale non e' ancora inserito, invita a compilarlo nelle
+    // impostazioni invece di mostrare un numero fuorviante.
+    renderLeaveBalance() {
+        const box = document.getElementById('leave-balance');
+        if (!box || !window.SaldoFerie) return;
+        const todayMonth = new Date().toISOString().slice(0, 7);
+        const res = window.SaldoFerie.compute(
+            Store.getLeaveSettings(), Store.getReports(), todayMonth);
+        const fmt = (n) => (Math.round(n * 100) / 100).toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
+        const meseLabel = (ym) => {
+            const nomi = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
+                'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+            const p = String(ym).split('-');
+            return `${nomi[Number(p[1]) - 1]} ${p[0]}`;
+        };
+        const colonna = (titolo, d) => d.configurato
+            ? `<div class="leave-balance-col">
+                   <div class="leave-balance-label">${titolo}</div>
+                   <div class="leave-balance-value">${fmt(d.residue)} h</div>
+                   <div class="leave-balance-detail">${fmt(d.iniziale)} accantonate + ${fmt(d.maturate)} maturate (${d.mesi} ${d.mesi === 1 ? 'mese' : 'mesi'} × ${fmt(d.maturazioneMensile)} h) − ${fmt(d.usate)} usate</div>
+               </div>`
+            : `<div class="leave-balance-col">
+                   <div class="leave-balance-label">${titolo}</div>
+                   <div class="leave-balance-value leave-balance-missing">da inserire</div>
+                   <div class="leave-balance-detail">Ore accantonate non ancora inserite</div>
+               </div>`;
+        const nessuno = !res.ferie.configurato && !res.permessi.configurato;
+        box.innerHTML = `
+            <div class="card leave-balance-card">
+                <div class="leave-balance-title"><i class="ph ph-sun-horizon"></i> Saldo ferie e permessi</div>
+                ${nessuno
+                    ? `<p class="leave-balance-invite">Inserisci le ore di ferie e permessi già accantonate nelle impostazioni (Stipendio → ingranaggio → "Ferie e permessi"), con il mese a cui si riferiscono: qui vedrai le ore residue aggiornate con i tuoi report.</p>`
+                    : `<div class="leave-balance-cols">${colonna('Ferie residue', res.ferie)}${colonna('Permessi residui', res.permessi)}</div>
+                       <div class="leave-balance-from">Accantonate a ${meseLabel(res.startMonth)}, usate dai report da quel mese in poi.</div>`}
+            </div>`;
+    }
+
     renderHistory() {
+        // Saldo ferie/permessi: sempre in cima, lista o calendario.
+        this.renderLeaveBalance();
         // Vista calendario: stessa pagina, stesso Storico, mese a colpo
         // d'occhio. La lista qui sotto resta invariata e predefinita.
         this.syncHistoryViewToggle();
@@ -3322,6 +3385,24 @@ class App {
         settings.hasDependentSpouse = !!(form.elements['hasDependentSpouse'] && form.elements['hasDependentSpouse'].checked);
         settings.reminderReport18 = !!(form.elements['reminderReport18'] && form.elements['reminderReport18'].checked);
 
+        // Saldo ferie/permessi: campi vuoti = non inseriti, NON vanno
+        // mandati al cloud (il backend li scriverebbe come 0, azzerando
+        // un saldo gia' inserito) ne' salvati in locale come 0.
+        const leave = {};
+        ['vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+            if (fd.has(k)) {
+                const v = String(fd.get(k) || '').trim();
+                if (v !== '') {
+                    const n = parseFloat(v.replace(',', '.'));
+                    if (!isNaN(n)) leave[k] = n;
+                }
+            }
+        });
+        if (fd.has('leaveBalanceStartMonth')) {
+            const m = String(fd.get('leaveBalanceStartMonth') || '').trim();
+            if (/^\d{4}-\d{2}$/.test(m)) leave.leaveBalanceStartMonth = m;
+        }
+
         const currentMonth = document.getElementById('salary-month').value || new Date().toISOString().slice(0, 7);
         Store.saveSettings(settings, currentMonth); // Save to specific month!
 
@@ -3338,6 +3419,22 @@ class App {
         } else {
             Store.markSettingsPending();
             this.showToast(`Impostazioni salvate per ${currentMonth} (solo su questo dispositivo per ora)`);
+        }
+
+        // Saldo ferie/permessi: non e' un valore "del mese" dello
+        // stipendio, si salva sempre sulla riga del mese corrente vero
+        // (aggiornamento parziale: gli altri campi della riga restano),
+        // cosi' l'ultima modifica vince ovunque e i mesi successivi lo
+        // ereditano. Solo i campi compilati viaggiano sul cloud.
+        if (Object.keys(leave).length > 0) {
+            const realMonth = new Date().toISOString().slice(0, 7);
+            const all = Store.getAllSettingsRaw();
+            Store.saveSettings({ ...(all[realMonth] || {}), ...leave }, realMonth);
+            if (Store.supportsPerUserSettings()) {
+                API._post('saveSettings', { month: realMonth, ...leave });
+            } else {
+                Store.markSettingsPending();
+            }
         }
 
         this.toggleSettings();
@@ -3816,6 +3913,18 @@ class App {
                         if (form.elements[k].type === 'checkbox') form.elements[k].checked = !!stats.settings[k];
                         else form.elements[k].value = stats.settings[k];
                     }
+                });
+                // Saldo ferie/permessi: valori correnti dell'utente (non
+                // del mese visualizzato); maturazione mensile precompilata
+                // con i valori di partenza modificabili se mai salvata.
+                const leave = Store.getLeaveSettings();
+                ['vacationInitialHours', 'permitInitialHours', 'leaveBalanceStartMonth',
+                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    if (!form.elements[k]) return;
+                    if (leave[k] !== undefined) form.elements[k].value = leave[k];
+                    else if (k === 'vacationAccrualMonthly') form.elements[k].value = 13.33;
+                    else if (k === 'permitAccrualMonthly') form.elements[k].value = 6;
+                    else form.elements[k].value = '';
                 });
                 const resBox = document.getElementById('comune-results');
                 if (resBox) resBox.innerHTML = '';
