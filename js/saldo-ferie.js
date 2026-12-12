@@ -29,6 +29,23 @@ const SaldoFerie = (function () {
         return typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
     }
 
+    // Mese di riferimento da cloud: il foglio converte "2026-11" in una
+    // cella data (1 novembre), quindi getData puo' restituire una data
+    // ISO ("2026-10-31T23:00:00.000Z" = 1 nov 00:00 in Italia). Qui si
+    // riporta a "YYYY-MM": +12 ore e mese UTC, robusto per CET/CEST
+    // (stesso trucco di Store.normalizeMonthKey).
+    function normalizeMonthValue(v) {
+        if (isMonthKey(v)) return v;
+        // Solo date ISO complete dal foglio: un "2026" o un testo
+        // qualsiasi restano malformati (invito a inserire il mese).
+        if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(v.trim())) return null;
+        const d = new Date(v);
+        if (isNaN(d.getTime())) return null;
+        const midday = new Date(d.getTime() + 12 * 3600 * 1000);
+        const key = midday.getUTCFullYear() + '-' + String(midday.getUTCMonth() + 1).padStart(2, '0');
+        return isMonthKey(key) ? key : null;
+    }
+
     // Numero da cella cloud/form: null se assente o non valido (mai 0
     // implicito, per distinguere "non inserito" da 0 esplicito).
     function numOrNull(v) {
@@ -81,7 +98,7 @@ const SaldoFerie = (function () {
     // riquadro invita a inserirle invece di mostrare un numero falso.
     function compute(settings, reports, todayMonth) {
         const s = settings || {};
-        const startMonth = isMonthKey(s.leaveBalanceStartMonth) ? s.leaveBalanceStartMonth : null;
+        const startMonth = normalizeMonthValue(s.leaveBalanceStartMonth);
         const months = startMonth ? monthsAccrued(startMonth, todayMonth) : 0;
 
         function one(tipo, initialField, accrualField, defaultAccrual) {
@@ -129,6 +146,7 @@ const SaldoFerie = (function () {
         FIELDS: FIELDS,
         DEFAULT_ACCRUAL: DEFAULT_ACCRUAL,
         isMonthKey: isMonthKey,
+        normalizeMonthValue: normalizeMonthValue,
         numOrNull: numOrNull,
         monthsAccrued: monthsAccrued,
         usedHours: usedHours,

@@ -522,6 +522,34 @@ function saveSettings(params) {
         return ContentService.createTextOutput(JSON.stringify({success:false, error:'Mese mancante'})).setMimeType(ContentService.MimeType.JSON);
     }
 
+    // Chiave mese normalizzata "YYYY-MM" (o "default"): sul foglio la
+    // cella mese "2026-12" diventa una data (1 dicembre), quindi il
+    // confronto per stringa non abbina mai la riga esistente e ogni
+    // salvataggio appende una riga nuova; con un payload parziale la
+    // riga nuova (default a zero) vinceva in lettura azzerando lo
+    // stipendio del mese (12 dic 2026). Qui si normalizza entrambi i
+    // lati: Date -> yyyy-MM nel fuso del foglio, stringa ISO -> +12 ore
+    // e mese UTC (come il client), "YYYY-MM" -> se stessa.
+    const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+    const monthKeyOf = (v) => {
+        // Niente instanceof Date: basta getTime (robusto anche se la
+        // data arriva da un altro contesto).
+        if (v && typeof v.getTime === 'function' && !isNaN(v.getTime())) {
+            return Utilities.formatDate(v, tz, 'yyyy-MM');
+        }
+        const s = String(v || '').trim();
+        if (/^\d{4}-\d{2}$/.test(s)) return s;
+        if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                const midday = new Date(d.getTime() + 12 * 3600 * 1000);
+                return midday.getUTCFullYear() + '-' + String(midday.getUTCMonth() + 1).padStart(2, '0');
+            }
+        }
+        return s;
+    };
+    const monthKey = monthKeyOf(month);
+
     const parseNum = (v) => {
         if (v === undefined || v === null || v === '') return 0;
         let n = parseFloat(String(v).replace(',', '.'));
@@ -565,7 +593,7 @@ function saveSettings(params) {
     // righe degli altri restano intatte.
     let targetRow = -1;
     for (let i = 1; i < data.length; i++) {
-      if (String(data[i][monthIdx]) !== month) continue;
+      if (monthKeyOf(data[i][monthIdx]) !== monthKey) continue;
       const rowUserId = String(data[i][userIdIdx] || '').trim();
       if (ownerId !== '' && rowUserId === ownerId) targetRow = i;
       else if (!rowUserId && callerIsPrimary) targetRow = i;
@@ -1078,6 +1106,9 @@ function isFestivitaIT_(data) {
   var d = (data instanceof Date) ? data : new Date(data);
   if (isNaN(d.getTime())) return false;
   var mese = d.getMonth() + 1, giorno = d.getDate();
+  // 4 ottobre San Francesco: festa nazionale dal 2026 (legge 151/2025),
+  // come nel client (js/festivita.js).
+  if (mese === 10 && giorno === 4 && d.getFullYear() >= 2026) return true;
   var fisse = [[1, 1], [1, 6], [4, 25], [5, 1], [6, 2], [8, 15], [11, 1], [12, 8], [12, 25], [12, 26]];
   for (var i = 0; i < fisse.length; i++) {
     if (fisse[i][0] === mese && fisse[i][1] === giorno) return true;

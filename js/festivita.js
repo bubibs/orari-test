@@ -11,7 +11,10 @@
 const Festivita = (function () {
     'use strict';
 
-    // Festivita' fisse: [mese (1-12), giorno, nome]
+    // Festivita' fisse: [mese (1-12), giorno, nome, annoDa?]
+    // annoDa: primo anno di validita' (San Francesco, 4 ottobre, e'
+    // festa nazionale dal 2026: legge 151/2025; prima era solo
+    // solennita' civile senza astensione dal lavoro).
     const FESTE_FISSE = [
         [1, 1, 'Capodanno'],
         [1, 6, 'Epifania'],
@@ -19,6 +22,7 @@ const Festivita = (function () {
         [5, 1, 'Festa dei Lavoratori'],
         [6, 2, 'Festa della Repubblica'],
         [8, 15, 'Ferragosto'],
+        [10, 4, 'San Francesco d\'Assisi', 2026],
         [11, 1, 'Ognissanti'],
         [12, 8, 'Immacolata Concezione'],
         [12, 25, 'Natale'],
@@ -74,6 +78,7 @@ const Festivita = (function () {
         if (!p) return null;
         for (let i = 0; i < FESTE_FISSE.length; i++) {
             const f = FESTE_FISSE[i];
+            if (f[3] && p.anno < f[3]) continue;
             if (f[0] === p.mese && f[1] === p.giorno) return f[2];
         }
         const pq = pasquetta(p.anno);
@@ -93,6 +98,7 @@ const Festivita = (function () {
         const out = [];
         for (let i = 0; i < FESTE_FISSE.length; i++) {
             const f = FESTE_FISSE[i];
+            if (f[3] && anno < f[3]) continue;
             out.push({
                 data: anno + '-' + String(f[0]).padStart(2, '0') + '-' + String(f[1]).padStart(2, '0'),
                 nome: f[2]

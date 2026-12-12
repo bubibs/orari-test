@@ -3429,7 +3429,21 @@ class App {
             const all = Store.getAllSettingsRaw();
             Store.saveSettings({ ...(all[realMonth] || {}), ...leave }, realMonth);
             if (Store.supportsPerUserSettings()) {
-                API._post('saveSettings', { month: realMonth, ...leave });
+                // Payload con la riga COMPLETA del mese corrente, non
+                // solo i campi ferie: il backend abbina la riga per
+                // stringa mese e la cella mese sul foglio e' una data,
+                // quindi un salvataggio parziale creerebbe una riga
+                // nuova con stipendio a zero che in lettura vince su
+                // quella vera (successo il 12 dic 2026). Con la riga
+                // completa, anche se appende, i valori restano giusti.
+                // I campi ferie vuoti non viaggiano (mai azzerare un
+                // saldo gia' inserito).
+                const row = { ...Store.getSettings(realMonth), ...leave };
+                ['leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours',
+                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    if (row[k] === undefined || row[k] === null || row[k] === '') delete row[k];
+                });
+                API._post('saveSettings', { month: realMonth, ...row });
             } else {
                 Store.markSettingsPending();
             }
@@ -3517,16 +3531,25 @@ class App {
     // verificate a dicembre 2026: TUIR art. 11 (scaglioni IRPEF) e art. 13
     // (detrazione lavoro dipendente), art. 12 (detrazione coniuge a
     // carico), L. 207/2024 (cuneo fiscale), D.L. 3/2020 (trattamento
-    // integrativo), INPS circ. 6/2026 (contributi dipendente 9,19%),
+    // integrativo), INPS circ. 6/2026 (contributi dipendente 9,49% con
+    // CIGS, verificati sulla busta paga di ottobre 2026),
     // tabelle MEF per l'addizionale regionale Lombardia e per l'addizionale
     // comunale (elenchi ufficiali per Comune). Resta una STIMA, non il
     // cedolino ufficiale: non sono modellati tredicesima, conguaglio di
     // dicembre, altri familiari a carico, oneri detraibili/deducibili,
     // fondo pensione, fringe benefit e TFR. L'addizionale comunale è
     // inclusa solo se il Comune e l'aliquota sono impostati.
-    // Aliquota INPS dipendente: 9,19% (per il metalmeccanico industria
-    // in aziende con CIG sarebbe 9,49%: 9,19% + 0,30% CIG).
-    _inpsRate() { return 0.0919; }
+    // Aliquota INPS dipendente: 9,19% IVS + 0,30% CIGS = 9,49%
+    // (metalmeccanico industria in azienda con CIG; verificato sulla
+    // busta paga di ottobre 2026: IVS 9,19% e CIGS 0,30% trattenuti
+    // entrambi). Sopra la prima fascia retributiva (4.685 €/mese nel
+    // 2026, soglia dedotta dalla stessa busta: contributo aggiuntivo
+    // 1% su 237 € con imponibile 4.922 €) si aggiunge l'1% sulla parte
+    // eccedente, come fa il sostituto d'imposta mese per mese.
+    _inpsContributo(lordo) {
+        if (!lordo || lordo <= 0) return 0;
+        return lordo * 0.0949 + Math.max(0, lordo - 4685) * 0.01;
+    }
 
     // IRPEF lorda annua su imponibile R. Scaglione intermedio: 35% nel
     // 2025, 33% dal 2026 (L. 199/2025).
@@ -3756,7 +3779,7 @@ class App {
         for (let m = 1; m <= monthNum; m++) {
             const key = `${year}-${String(m).padStart(2, '0')}`;
             const lordoM = (m === monthNum) ? parts.lordo : this._salaryMonthParts(key).lordo;
-            monthTaxables.push((lordoM - lordoM * this._inpsRate()));
+            monthTaxables.push((lordoM - this._inpsContributo(lordoM)));
         }
         // Mesi con reddito da gennaio a `upto`: le detrazioni annuali
         // spettano solo per il periodo lavorato (vedi _fiscoCumulato).
@@ -3764,7 +3787,7 @@ class App {
         const mesiConReddito = (upto) => monthTaxables.slice(0, upto).filter(x => x > 0).length;
         const cur = this._fiscoCumulato(monthTaxables, monthNum, year, this._fiscoOpts(parts.settings), mesiConReddito(monthNum));
         const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year, this._fiscoOpts(parts.settings), mesiConReddito(monthNum - 1));
-        const inps = parts.lordo * this._inpsRate();
+        const inps = this._inpsContributo(parts.lordo);
         const irpef = Math.max(0, cur.irpefNetta - prev.irpefNetta);
         const detrazioni = Math.max(0, cur.detrazioni - prev.detrazioni);
         const addizionali = Math.max(0, cur.addizionali - prev.addizionali);

@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '044c175a4114'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '88d3e8f94b72'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -1337,6 +1337,17 @@ const Store = {
         const mIso = String(key).match(/^(\d{4})-(\d{2})$/);
         if (mIso) return `${mIso[1]}-${mIso[2]}`;
 
+        // 1b. Data ISO completa (il foglio converte "2026-11" in cella
+        // data e getData la restituisce come "2026-10-31T23:00:00.000Z"):
+        // +12 ore e mese UTC, come nel fallback qui sotto.
+        if (/^\d{4}-\d{2}-\d{2}T/.test(String(key))) {
+            const d = new Date(key);
+            if (!isNaN(d.getTime())) {
+                const midday = new Date(d.getTime() + 12 * 3600 * 1000);
+                return `${midday.getUTCFullYear()}-${String(midday.getUTCMonth() + 1).padStart(2, '0')}`;
+            }
+        }
+
         // 2. Check for Date string e.g. "Thu Oct 01 2026 00:00:00..."
         const months = {
             'jan': '01', 'gen': '01',
@@ -1819,8 +1830,10 @@ const Store = {
                         // addComunaleScaglioni è una stringa codificata
                         // ("15000:0.76;..."): parseFloat la rovinerebbe.
                         // leaveBalanceStartMonth e' un mese "YYYY-MM":
-                        // parseFloat lo ridurrebbe all'anno.
-                        if (k === 'addComunaleScaglioni' || k === 'leaveBalanceStartMonth') { parsedVal[k] = String(val[k] || ''); return; }
+                        // parseFloat lo ridurrebbe all'anno. Il foglio puo'
+                        // restituirlo come data ISO: normalizza a YYYY-MM.
+                        if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
                     });
@@ -1852,8 +1865,10 @@ const Store = {
                             // addComunaleScaglioni è una stringa codificata
                             // ("15000:0.76;..."): parseFloat la rovinerebbe.
                             // leaveBalanceStartMonth e' un mese "YYYY-MM":
-                        // parseFloat lo ridurrebbe all'anno.
-                        if (k === 'addComunaleScaglioni' || k === 'leaveBalanceStartMonth') { parsedVal[k] = String(val[k] || ''); return; }
+                            // parseFloat lo ridurrebbe all'anno. Il foglio puo'
+                            // restituirlo come data ISO: normalizza a YYYY-MM.
+                            if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                            if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;
                         });
@@ -2062,7 +2077,10 @@ const Store = {
 const Festivita = (function () {
     'use strict';
 
-    // Festivita' fisse: [mese (1-12), giorno, nome]
+    // Festivita' fisse: [mese (1-12), giorno, nome, annoDa?]
+    // annoDa: primo anno di validita' (San Francesco, 4 ottobre, e'
+    // festa nazionale dal 2026: legge 151/2025; prima era solo
+    // solennita' civile senza astensione dal lavoro).
     const FESTE_FISSE = [
         [1, 1, 'Capodanno'],
         [1, 6, 'Epifania'],
@@ -2070,6 +2088,7 @@ const Festivita = (function () {
         [5, 1, 'Festa dei Lavoratori'],
         [6, 2, 'Festa della Repubblica'],
         [8, 15, 'Ferragosto'],
+        [10, 4, 'San Francesco d\'Assisi', 2026],
         [11, 1, 'Ognissanti'],
         [12, 8, 'Immacolata Concezione'],
         [12, 25, 'Natale'],
@@ -2125,6 +2144,7 @@ const Festivita = (function () {
         if (!p) return null;
         for (let i = 0; i < FESTE_FISSE.length; i++) {
             const f = FESTE_FISSE[i];
+            if (f[3] && p.anno < f[3]) continue;
             if (f[0] === p.mese && f[1] === p.giorno) return f[2];
         }
         const pq = pasquetta(p.anno);
@@ -2144,6 +2164,7 @@ const Festivita = (function () {
         const out = [];
         for (let i = 0; i < FESTE_FISSE.length; i++) {
             const f = FESTE_FISSE[i];
+            if (f[3] && anno < f[3]) continue;
             out.push({
                 data: anno + '-' + String(f[0]).padStart(2, '0') + '-' + String(f[1]).padStart(2, '0'),
                 nome: f[2]
@@ -2369,6 +2390,23 @@ const SaldoFerie = (function () {
         return typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
     }
 
+    // Mese di riferimento da cloud: il foglio converte "2026-11" in una
+    // cella data (1 novembre), quindi getData puo' restituire una data
+    // ISO ("2026-10-31T23:00:00.000Z" = 1 nov 00:00 in Italia). Qui si
+    // riporta a "YYYY-MM": +12 ore e mese UTC, robusto per CET/CEST
+    // (stesso trucco di Store.normalizeMonthKey).
+    function normalizeMonthValue(v) {
+        if (isMonthKey(v)) return v;
+        // Solo date ISO complete dal foglio: un "2026" o un testo
+        // qualsiasi restano malformati (invito a inserire il mese).
+        if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(v.trim())) return null;
+        const d = new Date(v);
+        if (isNaN(d.getTime())) return null;
+        const midday = new Date(d.getTime() + 12 * 3600 * 1000);
+        const key = midday.getUTCFullYear() + '-' + String(midday.getUTCMonth() + 1).padStart(2, '0');
+        return isMonthKey(key) ? key : null;
+    }
+
     // Numero da cella cloud/form: null se assente o non valido (mai 0
     // implicito, per distinguere "non inserito" da 0 esplicito).
     function numOrNull(v) {
@@ -2421,7 +2459,7 @@ const SaldoFerie = (function () {
     // riquadro invita a inserirle invece di mostrare un numero falso.
     function compute(settings, reports, todayMonth) {
         const s = settings || {};
-        const startMonth = isMonthKey(s.leaveBalanceStartMonth) ? s.leaveBalanceStartMonth : null;
+        const startMonth = normalizeMonthValue(s.leaveBalanceStartMonth);
         const months = startMonth ? monthsAccrued(startMonth, todayMonth) : 0;
 
         function one(tipo, initialField, accrualField, defaultAccrual) {
@@ -2469,6 +2507,7 @@ const SaldoFerie = (function () {
         FIELDS: FIELDS,
         DEFAULT_ACCRUAL: DEFAULT_ACCRUAL,
         isMonthKey: isMonthKey,
+        normalizeMonthValue: normalizeMonthValue,
         numOrNull: numOrNull,
         monthsAccrued: monthsAccrued,
         usedHours: usedHours,
@@ -8451,7 +8490,21 @@ class App {
             const all = Store.getAllSettingsRaw();
             Store.saveSettings({ ...(all[realMonth] || {}), ...leave }, realMonth);
             if (Store.supportsPerUserSettings()) {
-                API._post('saveSettings', { month: realMonth, ...leave });
+                // Payload con la riga COMPLETA del mese corrente, non
+                // solo i campi ferie: il backend abbina la riga per
+                // stringa mese e la cella mese sul foglio e' una data,
+                // quindi un salvataggio parziale creerebbe una riga
+                // nuova con stipendio a zero che in lettura vince su
+                // quella vera (successo il 12 dic 2026). Con la riga
+                // completa, anche se appende, i valori restano giusti.
+                // I campi ferie vuoti non viaggiano (mai azzerare un
+                // saldo gia' inserito).
+                const row = { ...Store.getSettings(realMonth), ...leave };
+                ['leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours',
+                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    if (row[k] === undefined || row[k] === null || row[k] === '') delete row[k];
+                });
+                API._post('saveSettings', { month: realMonth, ...row });
             } else {
                 Store.markSettingsPending();
             }
@@ -8539,16 +8592,25 @@ class App {
     // verificate a dicembre 2026: TUIR art. 11 (scaglioni IRPEF) e art. 13
     // (detrazione lavoro dipendente), art. 12 (detrazione coniuge a
     // carico), L. 207/2024 (cuneo fiscale), D.L. 3/2020 (trattamento
-    // integrativo), INPS circ. 6/2026 (contributi dipendente 9,19%),
+    // integrativo), INPS circ. 6/2026 (contributi dipendente 9,49% con
+    // CIGS, verificati sulla busta paga di ottobre 2026),
     // tabelle MEF per l'addizionale regionale Lombardia e per l'addizionale
     // comunale (elenchi ufficiali per Comune). Resta una STIMA, non il
     // cedolino ufficiale: non sono modellati tredicesima, conguaglio di
     // dicembre, altri familiari a carico, oneri detraibili/deducibili,
     // fondo pensione, fringe benefit e TFR. L'addizionale comunale è
     // inclusa solo se il Comune e l'aliquota sono impostati.
-    // Aliquota INPS dipendente: 9,19% (per il metalmeccanico industria
-    // in aziende con CIG sarebbe 9,49%: 9,19% + 0,30% CIG).
-    _inpsRate() { return 0.0919; }
+    // Aliquota INPS dipendente: 9,19% IVS + 0,30% CIGS = 9,49%
+    // (metalmeccanico industria in azienda con CIG; verificato sulla
+    // busta paga di ottobre 2026: IVS 9,19% e CIGS 0,30% trattenuti
+    // entrambi). Sopra la prima fascia retributiva (4.685 €/mese nel
+    // 2026, soglia dedotta dalla stessa busta: contributo aggiuntivo
+    // 1% su 237 € con imponibile 4.922 €) si aggiunge l'1% sulla parte
+    // eccedente, come fa il sostituto d'imposta mese per mese.
+    _inpsContributo(lordo) {
+        if (!lordo || lordo <= 0) return 0;
+        return lordo * 0.0949 + Math.max(0, lordo - 4685) * 0.01;
+    }
 
     // IRPEF lorda annua su imponibile R. Scaglione intermedio: 35% nel
     // 2025, 33% dal 2026 (L. 199/2025).
@@ -8778,7 +8840,7 @@ class App {
         for (let m = 1; m <= monthNum; m++) {
             const key = `${year}-${String(m).padStart(2, '0')}`;
             const lordoM = (m === monthNum) ? parts.lordo : this._salaryMonthParts(key).lordo;
-            monthTaxables.push((lordoM - lordoM * this._inpsRate()));
+            monthTaxables.push((lordoM - this._inpsContributo(lordoM)));
         }
         // Mesi con reddito da gennaio a `upto`: le detrazioni annuali
         // spettano solo per il periodo lavorato (vedi _fiscoCumulato).
@@ -8786,7 +8848,7 @@ class App {
         const mesiConReddito = (upto) => monthTaxables.slice(0, upto).filter(x => x > 0).length;
         const cur = this._fiscoCumulato(monthTaxables, monthNum, year, this._fiscoOpts(parts.settings), mesiConReddito(monthNum));
         const prev = this._fiscoCumulato(monthTaxables, monthNum - 1, year, this._fiscoOpts(parts.settings), mesiConReddito(monthNum - 1));
-        const inps = parts.lordo * this._inpsRate();
+        const inps = this._inpsContributo(parts.lordo);
         const irpef = Math.max(0, cur.irpefNetta - prev.irpefNetta);
         const detrazioni = Math.max(0, cur.detrazioni - prev.detrazioni);
         const addizionali = Math.max(0, cur.addizionali - prev.addizionali);

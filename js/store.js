@@ -41,6 +41,17 @@ export const Store = {
         const mIso = String(key).match(/^(\d{4})-(\d{2})$/);
         if (mIso) return `${mIso[1]}-${mIso[2]}`;
 
+        // 1b. Data ISO completa (il foglio converte "2026-11" in cella
+        // data e getData la restituisce come "2026-10-31T23:00:00.000Z"):
+        // +12 ore e mese UTC, come nel fallback qui sotto.
+        if (/^\d{4}-\d{2}-\d{2}T/.test(String(key))) {
+            const d = new Date(key);
+            if (!isNaN(d.getTime())) {
+                const midday = new Date(d.getTime() + 12 * 3600 * 1000);
+                return `${midday.getUTCFullYear()}-${String(midday.getUTCMonth() + 1).padStart(2, '0')}`;
+            }
+        }
+
         // 2. Check for Date string e.g. "Thu Oct 01 2026 00:00:00..."
         const months = {
             'jan': '01', 'gen': '01',
@@ -523,8 +534,10 @@ export const Store = {
                         // addComunaleScaglioni è una stringa codificata
                         // ("15000:0.76;..."): parseFloat la rovinerebbe.
                         // leaveBalanceStartMonth e' un mese "YYYY-MM":
-                        // parseFloat lo ridurrebbe all'anno.
-                        if (k === 'addComunaleScaglioni' || k === 'leaveBalanceStartMonth') { parsedVal[k] = String(val[k] || ''); return; }
+                        // parseFloat lo ridurrebbe all'anno. Il foglio puo'
+                        // restituirlo come data ISO: normalizza a YYYY-MM.
+                        if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
                     });
@@ -556,8 +569,10 @@ export const Store = {
                             // addComunaleScaglioni è una stringa codificata
                             // ("15000:0.76;..."): parseFloat la rovinerebbe.
                             // leaveBalanceStartMonth e' un mese "YYYY-MM":
-                        // parseFloat lo ridurrebbe all'anno.
-                        if (k === 'addComunaleScaglioni' || k === 'leaveBalanceStartMonth') { parsedVal[k] = String(val[k] || ''); return; }
+                            // parseFloat lo ridurrebbe all'anno. Il foglio puo'
+                            // restituirlo come data ISO: normalizza a YYYY-MM.
+                            if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                            if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;
                         });
