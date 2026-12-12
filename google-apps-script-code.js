@@ -13,14 +13,25 @@ const SHEET_PUSH = "PushSubscriptions";
 // (colonna userId). Le righe storiche senza userId appartengono
 // all'utente primario (Fabio): sono le sue e restano sue.
 // Campi numerici letti dal foglio: gli altri (comune, scaglioni,
-// hasDependentSpouse, reminderReport18) passano come sono.
-var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18'];
-var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno'];
-// Colonne nuove (v2.3): se la cella e' vuota il campo NON viene restituito
-// (cosi' il client mantiene il suo default locale: es. coniuge a carico
-// e promemoria 18:00 per Fabio, che nelle righe storiche non hanno valore).
+// hasDependentSpouse, reminderReport18, leaveBalanceStartMonth)
+// passano come sono.
+// In coda i campi del saldo ferie/permessi: mese di riferimento
+// (leaveBalanceStartMonth, testo YYYY-MM), ore gia' accantonate
+// (vacationInitialHours, permitInitialHours) e ore maturate al mese
+// (vacationAccrualMonthly, permitAccrualMonthly). Partono vuoti:
+// li compila l'utente nelle impostazioni.
+var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
+var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
+// Numerici del saldo ferie/permessi: in una riga nuova restano vuoti
+// (non 0) finche' l'utente non li compila.
+var SETTINGS_LEAVE_NUMERIC = ['vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
+// Colonne nuove (v2.3 + saldo ferie/permessi): se la cella e' vuota il
+// campo NON viene restituito (cosi' il client mantiene il suo default
+// locale: es. coniuge a carico e promemoria 18:00 per Fabio, che nelle
+// righe storiche non hanno valore; per il saldo ferie/permessi, cella
+// vuota = saldo iniziale non ancora inserito).
 // Un valore esplicito false/0 viene invece restituito come tale.
-var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18'];
+var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
 
 // Id dell'utente primario (colonna isPrimary nel foglio Users), o ''
 // se non trovato. Serve ad attribuire le righe storiche senza userId.
@@ -533,6 +544,11 @@ function saveSettings(params) {
     if (params.addComunaleScaglioni !== undefined && params.addComunaleScaglioni !== null) upd.addComunaleScaglioni = String(params.addComunaleScaglioni);
     if (params.hasDependentSpouse !== undefined) upd.hasDependentSpouse = parseBool(params.hasDependentSpouse);
     if (params.reminderReport18 !== undefined) upd.reminderReport18 = parseBool(params.reminderReport18);
+    if (params.leaveBalanceStartMonth !== undefined && params.leaveBalanceStartMonth !== null) upd.leaveBalanceStartMonth = String(params.leaveBalanceStartMonth).trim();
+    if (params.vacationInitialHours !== undefined) upd.vacationInitialHours = parseNum(params.vacationInitialHours);
+    if (params.permitInitialHours !== undefined) upd.permitInitialHours = parseNum(params.permitInitialHours);
+    if (params.vacationAccrualMonthly !== undefined) upd.vacationAccrualMonthly = parseNum(params.vacationAccrualMonthly);
+    if (params.permitAccrualMonthly !== undefined) upd.permitAccrualMonthly = parseNum(params.permitAccrualMonthly);
 
     const data = sheet.getDataRange().getValues();
     const headers = data.length > 0 ? data[0] : SETTINGS_HEADERS;
@@ -560,8 +576,10 @@ function saveSettings(params) {
     if (isNew) {
       row = headers.map(() => '');
       // Default per una riga nuova: numeri a 0, testi vuoti, spunte spente.
-      SETTINGS_NUMERIC.forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = 0; });
-      ['comune', 'addComunaleScaglioni'].forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = ''; });
+      // Eccezione saldo ferie/permessi: resta vuoto finche' l'utente non
+      // lo compila (cella vuota = non ancora inserito, diverso da 0).
+      SETTINGS_NUMERIC.forEach(k => { if (colIdx[k] !== undefined && SETTINGS_LEAVE_NUMERIC.indexOf(k) === -1) row[colIdx[k]] = 0; });
+      ['comune', 'addComunaleScaglioni', 'leaveBalanceStartMonth'].forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = ''; });
       ['hasDependentSpouse', 'reminderReport18'].forEach(k => { if (colIdx[k] !== undefined) row[colIdx[k]] = false; });
     } else {
       row = data[targetRow].slice();
