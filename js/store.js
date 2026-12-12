@@ -292,7 +292,7 @@ export const Store = {
     // dall'ultima riga (mese piu' recente, 'default' per ultima) che li
     // definisce. Campo mai inserito = assente nell'oggetto restituito
     // (diverso da uno 0 esplicito, che resta 0): il riquadro nello
-    // Storico invita a inserirlo invece di mostrare un numero falso.
+    // Stipendio invita a inserirlo invece di mostrare un numero falso.
     getLeaveSettings() {
         const FIELDS = ['leaveBalanceStartMonth', 'vacationInitialHours',
             'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];

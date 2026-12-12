@@ -1,5 +1,5 @@
 // --- Saldo ferie/permessi (12 dic 2026, richiesta Fabio) ---
-// Riquadro in cima allo Storico: ore residue = ore gia' accantonate
+// Riquadro nella pagina Stipendio: ore residue = ore gia' accantonate
 // (inserite dall'utente nelle impostazioni, con il mese di riferimento)
 // + ore maturate da quel mese a oggi - ore usate (report con assenza
 // ferie/permesso dell'utente loggato, dal mese di riferimento in poi).

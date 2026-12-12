@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '85e83f975288'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '044c175a4114'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -1588,7 +1588,7 @@ const Store = {
     // dall'ultima riga (mese piu' recente, 'default' per ultima) che li
     // definisce. Campo mai inserito = assente nell'oggetto restituito
     // (diverso da uno 0 esplicito, che resta 0): il riquadro nello
-    // Storico invita a inserirlo invece di mostrare un numero falso.
+    // Stipendio invita a inserirlo invece di mostrare un numero falso.
     getLeaveSettings() {
         const FIELDS = ['leaveBalanceStartMonth', 'vacationInitialHours',
             'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
@@ -2339,7 +2339,7 @@ if (typeof globalThis !== 'undefined') globalThis.Calendario = Calendario;
 
     // === MODULE: SALDO-FERIE ===
 // --- Saldo ferie/permessi (12 dic 2026, richiesta Fabio) ---
-// Riquadro in cima allo Storico: ore residue = ore gia' accantonate
+// Riquadro nella pagina Stipendio: ore residue = ore gia' accantonate
 // (inserite dall'utente nelle impostazioni, con il mese di riferimento)
 // + ore maturate da quel mese a oggi - ore usate (report con assenza
 // ferie/permesso dell'utente loggato, dal mese di riferimento in poi).
@@ -5270,10 +5270,6 @@ const Views = {
                 </div>
             </div>
             <h2 class="text-center text-gold mt-2 mb-4">Storico</h2>
-            <!-- Saldo ferie/permessi (12 dic 2026, richiesta Fabio):
-                 riquadro in cima allo Storico, sopra Lista/Calendario.
-                 "Prova a metterlo lì, poi al massimo lo spostiamo." -->
-            <div id="leave-balance"></div>
             <!-- Interruttore Lista / Calendario (12 dic 2026, anteprima
                  approvata): la lista resta la vista principale e
                  predefinita, il calendario mensile e' una vista in piu'. -->
@@ -5314,6 +5310,11 @@ const Views = {
             </div>
 
             
+            <!-- Saldo ferie/permessi (12 dic 2026, richiesta Fabio):
+                 riquadro nella pagina Stipendio; i campi di inserimento
+                 sono nelle impostazioni qui sopra (ingranaggio). -->
+            <div id="leave-balance"></div>
+
             <div class="card" id="salary-month-picker-card" style="display:flex; flex-direction:column; align-items:center;">
                 <input type="month" id="salary-month" style="margin-bottom:15px; width:100%; max-width:250px; font-size:1.1rem; padding:10px;" onchange="app.renderSalary(this.value)">
                 
@@ -5351,8 +5352,8 @@ const Views = {
                     </div>
 
                     <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
-                        <label>Ferie e permessi (saldo nello Storico)</label>
-                        <small style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:8px;">Inserisci le ore già accantonate e il mese a cui si riferiscono: il riquadro in cima allo Storico calcola le ore residue (accantonate + maturate − usate nei report). Le ore maturate al mese sono valori di partenza modificabili: correggili se il tuo contratto ne prevede altri.</small>
+                        <label>Ferie e permessi (saldo in questa pagina)</label>
+                        <small style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:8px;">Inserisci le ore già accantonate e il mese a cui si riferiscono: il riquadro in questa pagina calcola le ore residue (accantonate + maturate − usate nei report). Le ore maturate al mese sono valori di partenza modificabili: correggili se il tuo contratto ne prevede altri.</small>
                         <div class="form-group"><label>Ore ferie già accantonate</label><input type="number" name="vacationInitialHours" step="0.01" min="0" placeholder="es. 80"></div>
                         <div class="form-group"><label>Ore permessi già accantonate</label><input type="number" name="permitInitialHours" step="0.01" min="0" placeholder="es. 24"></div>
                         <div class="form-group"><label>Mese di riferimento</label><input type="month" name="leaveBalanceStartMonth"></div>
@@ -7919,8 +7920,7 @@ class App {
         `;
     }
 
-    // Riquadro saldo ferie/permessi in cima allo Storico (sopra
-    // l'interruttore Lista/Calendario, in entrambe le viste): ore
+    // Riquadro saldo ferie/permessi nella pagina Stipendio: ore
     // residue con dettaglio iniziali + maturate − usate. Se il saldo
     // iniziale non e' ancora inserito, invita a compilarlo nelle
     // impostazioni invece di mostrare un numero fuorviante.
@@ -7953,15 +7953,13 @@ class App {
             <div class="card leave-balance-card">
                 <div class="leave-balance-title"><i class="ph ph-sun-horizon"></i> Saldo ferie e permessi</div>
                 ${nessuno
-                    ? `<p class="leave-balance-invite">Inserisci le ore di ferie e permessi già accantonate nelle impostazioni (Stipendio → ingranaggio → "Ferie e permessi"), con il mese a cui si riferiscono: qui vedrai le ore residue aggiornate con i tuoi report.</p>`
+                    ? `<p class="leave-balance-invite">Inserisci le ore di ferie e permessi già accantonate nelle impostazioni di questa pagina (ingranaggio in alto → "Ferie e permessi"), con il mese a cui si riferiscono: qui vedrai le ore residue aggiornate con i tuoi report.</p>`
                     : `<div class="leave-balance-cols">${colonna('Ferie residue', res.ferie)}${colonna('Permessi residui', res.permessi)}</div>
                        <div class="leave-balance-from">Accantonate a ${meseLabel(res.startMonth)}, usate dai report da quel mese in poi.</div>`}
             </div>`;
     }
 
     renderHistory() {
-        // Saldo ferie/permessi: sempre in cima, lista o calendario.
-        this.renderLeaveBalance();
         // Vista calendario: stessa pagina, stesso Storico, mese a colpo
         // d'occhio. La lista qui sotto resta invariata e predefinita.
         this.syncHistoryViewToggle();
@@ -8857,6 +8855,8 @@ class App {
     }
 
     renderSalary(monthStr) {
+        // Saldo ferie/permessi in cima alla pagina (anche in vista annuale).
+        this.renderLeaveBalance();
         try {
             // Default to current month if null/empty
             if (!monthStr) monthStr = new Date().toISOString().slice(0, 7);
