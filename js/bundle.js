@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '3690cd135950'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'be9f7b5189a9'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -5426,7 +5426,7 @@ const Views = {
                         <small style="font-size:0.75rem; color:var(--text-muted);">Contributo volontario trattenuto in busta: percentuale sulla paga base più indennità trasferta e festività non godute. È deducibile dall'imponibile IRPEF (fino a 5.164,57 €/anno).</small>
                         <div class="form-group" id="pension-rate-group"><label>Percentuale fondo pensione (%)</label><input type="number" name="pensionFundRate" step="0.01" min="0" max="100" placeholder="es. 2"></div>
                         <div class="form-group"><label>Di cui patto di non concorrenza (già incluso nel lordo) (€)</label><input type="number" name="nonCompeteAmount" step="0.01" min="0" placeholder="es. 500"></div>
-                        <small style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:8px;">Serve per le festività non godute: quando una festa nazionale cade di sabato o domenica, l'app aggiunge una giornaliera (paga base meno patto, diviso 26), come in busta paga.</small>
+                        <small style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:8px;">Serve per le festività non godute: quando una festa nazionale cade di domenica, l'app aggiunge una giornaliera (paga base meno patto, diviso 26), come in busta paga.</small>
                         <div class="form-group"><label>Addizionale regionale anno precedente (totale annuo) (€)</label><input type="number" name="addRegionaleAnnua" step="0.01" min="0" placeholder="vuoto = stima"></div>
                         <div class="form-group"><label>Addizionale comunale anno precedente (totale annuo) (€)</label><input type="number" name="addComunaleAnnua" step="0.01" min="0" placeholder="vuoto = stima"></div>
                         <small style="font-size:0.75rem; color:var(--text-muted);">Come in busta paga: il totale dell'anno precedente viene diviso in 11 rate (gennaio–novembre, dicembre zero). Se lasci vuoto o zero, l'app usa la stima sull'anno in corso.</small>
@@ -8750,11 +8750,14 @@ class App {
         return 0;
     }
 
-    // Festivita' nazionali cadute di sabato o domenica nel mese:
-    // in busta paga vengono pagate come giornaliera aggiuntiva
-    // ("festivita' non godute"), nei giorni feriali sono gia' nella
-    // retribuzione mensile. Ritorna { count, nomi }.
-    _festivitaWeekend(monthStr) {
+    // Festivita' nazionali cadute di DOMENICA nel mese: in busta paga
+    // vengono pagate come giornaliera aggiuntiva ("festivita' non
+    // godute"); nei giorni feriali sono gia' nella retribuzione
+    // mensile e di sabato NON vengono pagate (verificato sulle buste
+    // aprile 2026, 25 aprile sabato, e agosto 2026, Ferragosto
+    // sabato: nessuna voce; ottobre 2026, San Francesco domenica:
+    // pagata 116,69). Ritorna { count, nomi }.
+    _festivitaDomenica(monthStr) {
         const year = parseInt(monthStr.split('-')[0], 10);
         const month = parseInt(monthStr.split('-')[1], 10);
         const nomi = [];
@@ -8763,7 +8766,7 @@ class App {
                 const [y, m, d] = f.data.split('-').map(Number);
                 if (m !== month) return;
                 const dow = new Date(y, m - 1, d).getDay();
-                if (dow === 0 || dow === 6) nomi.push(f.nome);
+                if (dow === 0) nomi.push(f.nome);
             });
         }
         return { count: nomi.length, nomi };
@@ -8890,10 +8893,10 @@ class App {
         const allowance = allowanceReturnTotal + allowanceOvernightTotal + allowanceForeignTotal;
 
         // Festivita' non godute: giornaliera per ogni festa nazionale
-        // caduta nel weekend, (base - patto di non concorrenza) / 26,
+        // caduta di domenica, (base - patto di non concorrenza) / 26,
         // come in busta paga (ottobre 2026: (3.533,96 - 500)/26 =
         // 116,69 per San Francesco domenica 4 ottobre).
-        const festWeekend = this._festivitaWeekend(monthStr);
+        const festWeekend = this._festivitaDomenica(monthStr);
         const giornaliera = Math.max(0, base - (settings.nonCompeteAmount || 0)) / 26;
         const festNonGodute = festWeekend.count * giornaliera;
 
