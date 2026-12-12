@@ -155,6 +155,16 @@ export const Store = {
             addComunaleScaglioni: '',
             addComunaleAnno: 0,
             hasDependentSpouse: true,
+            // Busta paga (12 dic 2026, valori dalla busta di Fabio):
+            // fondo pensione COMETA 2%, patto di non concorrenza 500 €
+            // gia' incluso nel lordo, addizionali 2025 in 11 rate
+            // (regionale 791,45/anno, comunale 346,55/anno). Valgono
+            // finche' Fabio non salva valori diversi sul cloud.
+            pensionFund: true,
+            pensionFundRate: 2,
+            nonCompeteAmount: 500,
+            addRegionaleAnnua: 791.45,
+            addComunaleAnnua: 346.55,
             // Promemoria report ore 18:00: attivo di default per Fabio
             // (l'ha chiesto lui); i nuovi utenti partono con il
             // promemoria spento e lo attivano dalle impostazioni.
@@ -172,6 +182,14 @@ export const Store = {
             addComunaleScaglioni: '',
             addComunaleAnno: 0,
             hasDependentSpouse: false,
+            // Busta paga: nuovi utenti senza fondo pensione ne' patto,
+            // addizionali stimate finche' non inseriscono i totali
+            // annui dell'anno precedente.
+            pensionFund: false,
+            pensionFundRate: 0,
+            nonCompeteAmount: 0,
+            addRegionaleAnnua: 0,
+            addComunaleAnnua: 0,
             reminderReport18: false
         };
 

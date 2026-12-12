@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '88d3e8f94b72'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '3690cd135950'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -1451,6 +1451,16 @@ const Store = {
             addComunaleScaglioni: '',
             addComunaleAnno: 0,
             hasDependentSpouse: true,
+            // Busta paga (12 dic 2026, valori dalla busta di Fabio):
+            // fondo pensione COMETA 2%, patto di non concorrenza 500 €
+            // gia' incluso nel lordo, addizionali 2025 in 11 rate
+            // (regionale 791,45/anno, comunale 346,55/anno). Valgono
+            // finche' Fabio non salva valori diversi sul cloud.
+            pensionFund: true,
+            pensionFundRate: 2,
+            nonCompeteAmount: 500,
+            addRegionaleAnnua: 791.45,
+            addComunaleAnnua: 346.55,
             // Promemoria report ore 18:00: attivo di default per Fabio
             // (l'ha chiesto lui); i nuovi utenti partono con il
             // promemoria spento e lo attivano dalle impostazioni.
@@ -1468,6 +1478,14 @@ const Store = {
             addComunaleScaglioni: '',
             addComunaleAnno: 0,
             hasDependentSpouse: false,
+            // Busta paga: nuovi utenti senza fondo pensione ne' patto,
+            // addizionali stimate finche' non inseriscono i totali
+            // annui dell'anno precedente.
+            pensionFund: false,
+            pensionFundRate: 0,
+            nonCompeteAmount: 0,
+            addRegionaleAnnua: 0,
+            addComunaleAnnua: 0,
             reminderReport18: false
         };
 
@@ -5400,6 +5418,20 @@ const Views = {
                         <div class="form-group"><label>Ore permessi maturate al mese</label><input type="number" name="permitAccrualMonthly" step="0.01" min="0"></div>
                     </div>
 
+                    <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
+                        <label>Busta paga (netto più simile al cedolino)</label>
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin-top:6px;">
+                            <input type="checkbox" name="pensionFund" onchange="app.togglePensionRate(this.checked)"> Fondo pensione (COMETA)
+                        </label>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">Contributo volontario trattenuto in busta: percentuale sulla paga base più indennità trasferta e festività non godute. È deducibile dall'imponibile IRPEF (fino a 5.164,57 €/anno).</small>
+                        <div class="form-group" id="pension-rate-group"><label>Percentuale fondo pensione (%)</label><input type="number" name="pensionFundRate" step="0.01" min="0" max="100" placeholder="es. 2"></div>
+                        <div class="form-group"><label>Di cui patto di non concorrenza (già incluso nel lordo) (€)</label><input type="number" name="nonCompeteAmount" step="0.01" min="0" placeholder="es. 500"></div>
+                        <small style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:8px;">Serve per le festività non godute: quando una festa nazionale cade di sabato o domenica, l'app aggiunge una giornaliera (paga base meno patto, diviso 26), come in busta paga.</small>
+                        <div class="form-group"><label>Addizionale regionale anno precedente (totale annuo) (€)</label><input type="number" name="addRegionaleAnnua" step="0.01" min="0" placeholder="vuoto = stima"></div>
+                        <div class="form-group"><label>Addizionale comunale anno precedente (totale annuo) (€)</label><input type="number" name="addComunaleAnnua" step="0.01" min="0" placeholder="vuoto = stima"></div>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">Come in busta paga: il totale dell'anno precedente viene diviso in 11 rate (gennaio–novembre, dicembre zero). Se lasci vuoto o zero, l'app usa la stima sull'anno in corso.</small>
+                    </div>
+
                     <div class="form-group">
                         <label>Comune di residenza (addizionale comunale IRPEF)</label>
                         <div style="display:flex; gap:8px;">
@@ -6473,7 +6505,9 @@ class App {
                 // scriverebbe come 0 azzerando un saldo gia' inserito.
                 const row = { ...all[m] };
                 ['leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours',
-                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    'vacationAccrualMonthly', 'permitAccrualMonthly',
+                    'pensionFundRate', 'nonCompeteAmount',
+                    'addRegionaleAnnua', 'addComunaleAnnua'].forEach(k => {
                     if (row[k] === undefined || row[k] === null || row[k] === '') delete row[k];
                 });
                 API._post('saveSettings', { month: m, ...row });
@@ -8343,7 +8377,18 @@ class App {
 
     toggleSettings() {
         document.getElementById('settings-modal').classList.toggle('hidden');
+        const form = document.querySelector('#settings-modal form');
+        if (form && form.elements['pensionFund']) {
+            this.togglePensionRate(!!form.elements['pensionFund'].checked);
+        }
         this.refreshPushStatus();
+    }
+
+    // Il campo percentuale fondo pensione si vede solo con la spunta
+    // attiva (come in busta: senza fondo, nessuna percentuale).
+    togglePensionRate(on) {
+        const group = document.getElementById('pension-rate-group');
+        if (group) group.style.display = on ? '' : 'none';
     }
 
     // Stato del promemoria nella schermata impostazioni.
@@ -8431,7 +8476,7 @@ class App {
         // e avrebbe azzerato la spunta del coniuge e i testi. Numeri con
         // parseFloat, comune/scaglioni come stringhe, spunta come booleano
         // (assente da FormData quando non selezionata = false).
-        const numFields = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'taxRate'];
+        const numFields = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'taxRate', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua'];
         const settings = {};
         numFields.forEach(k => {
             if (fd.has(k)) {
@@ -8442,6 +8487,7 @@ class App {
         if (fd.has('comune')) settings.comune = String(fd.get('comune') || '').trim().toUpperCase();
         if (fd.has('addComunaleScaglioni')) settings.addComunaleScaglioni = String(fd.get('addComunaleScaglioni') || '');
         settings.hasDependentSpouse = !!(form.elements['hasDependentSpouse'] && form.elements['hasDependentSpouse'].checked);
+        settings.pensionFund = !!(form.elements['pensionFund'] && form.elements['pensionFund'].checked);
         settings.reminderReport18 = !!(form.elements['reminderReport18'] && form.elements['reminderReport18'].checked);
 
         // Saldo ferie/permessi: campi vuoti = non inseriti, NON vanno
@@ -8597,8 +8643,9 @@ class App {
     // tabelle MEF per l'addizionale regionale Lombardia e per l'addizionale
     // comunale (elenchi ufficiali per Comune). Resta una STIMA, non il
     // cedolino ufficiale: non sono modellati tredicesima, conguaglio di
-    // dicembre, altri familiari a carico, oneri detraibili/deducibili,
-    // fondo pensione, fringe benefit e TFR. L'addizionale comunale è
+    // dicembre, altri familiari a carico, oneri detraibili/deducibili
+    // (oltre al fondo pensione, modellato dal 12 dic 2026), fringe
+    // benefit e TFR. L'addizionale comunale è
     // inclusa solo se il Comune e l'aliquota sono impostati.
     // Aliquota INPS dipendente: 9,19% IVS + 0,30% CIGS = 9,49%
     // (metalmeccanico industria in azienda con CIG; verificato sulla
@@ -8703,6 +8750,25 @@ class App {
         return 0;
     }
 
+    // Festivita' nazionali cadute di sabato o domenica nel mese:
+    // in busta paga vengono pagate come giornaliera aggiuntiva
+    // ("festivita' non godute"), nei giorni feriali sono gia' nella
+    // retribuzione mensile. Ritorna { count, nomi }.
+    _festivitaWeekend(monthStr) {
+        const year = parseInt(monthStr.split('-')[0], 10);
+        const month = parseInt(monthStr.split('-')[1], 10);
+        const nomi = [];
+        if (typeof Festivita !== 'undefined' && Festivita.festiviAnno) {
+            Festivita.festiviAnno(year).forEach(f => {
+                const [y, m, d] = f.data.split('-').map(Number);
+                if (m !== month) return;
+                const dow = new Date(y, m - 1, d).getDay();
+                if (dow === 0 || dow === 6) nomi.push(f.nome);
+            });
+        }
+        return { count: nomi.length, nomi };
+    }
+
     // Addizionale regionale Lombardia (aliquote progressive, tabelle MEF).
     _addizionaleRegionaleLombardia(R) {
         return Math.min(R, 15000) * 0.0123
@@ -8762,10 +8828,18 @@ class App {
         if (redditoAnnuoPrevisto <= 15000 && irpefLordaAnnua > (detrAnnua / 12 * mesiConReddito) - 75) {
             trattamento = 100 * mesiConReddito;
         }
-        const addizionali = this._addizionaleRegionaleLombardia(redditoAnnuoPrevisto) / 12 * upto;
-        const addComunale = (opts && opts.comunale)
-            ? this._addizionaleComunale(redditoAnnuoPrevisto, opts.comunale) / 12 * upto
-            : 0;
+        // Addizionali: se l'utente ha inserito il totale annuo
+        // dell'anno precedente (metodo busta paga), la trattenuta
+        // cumulata e' totale/11 per ogni mese gennaio-novembre
+        // (dicembre zero); altrimenti stima sull'anno in corso.
+        const addizionali = (opts && opts.addRegionaleAnnua > 0)
+            ? opts.addRegionaleAnnua / 11 * Math.min(upto, 11)
+            : this._addizionaleRegionaleLombardia(redditoAnnuoPrevisto) / 12 * upto;
+        const addComunale = (opts && opts.addComunaleAnnua > 0)
+            ? opts.addComunaleAnnua / 11 * Math.min(upto, 11)
+            : ((opts && opts.comunale)
+                ? this._addizionaleComunale(redditoAnnuoPrevisto, opts.comunale) / 12 * upto
+                : 0);
         return { irpefNetta, detrazioni: detrCum + cuneoDetrCum + detrConiugeCum, sommaEsente, trattamento, addizionali, addComunale, detrConiuge: detrConiugeCum };
     }
 
@@ -8815,12 +8889,30 @@ class App {
 
         const allowance = allowanceReturnTotal + allowanceOvernightTotal + allowanceForeignTotal;
 
-        const lordo = base + extra25 + extra50 + allowance;
+        // Festivita' non godute: giornaliera per ogni festa nazionale
+        // caduta nel weekend, (base - patto di non concorrenza) / 26,
+        // come in busta paga (ottobre 2026: (3.533,96 - 500)/26 =
+        // 116,69 per San Francesco domenica 4 ottobre).
+        const festWeekend = this._festivitaWeekend(monthStr);
+        const giornaliera = Math.max(0, base - (settings.nonCompeteAmount || 0)) / 26;
+        const festNonGodute = festWeekend.count * giornaliera;
+
+        // Fondo pensione (COMETA): percentuale sulla retribuzione
+        // utile (base incl. patto + indennita' trasferta + festivita'
+        // non godute; agosto 2026: 2% x (3.533,96 + 1.035) = 91,38).
+        const pensionContribution = (settings.pensionFund && settings.pensionFundRate > 0)
+            ? settings.pensionFundRate / 100 * (base + allowance + festNonGodute)
+            : 0;
+
+        const lordo = base + extra25 + extra50 + allowance + festNonGodute;
 
         return {
             settings, daysWorked, totalHours, ot25, ot50,
             base, extra25, extra50,
             allowance, allowanceReturnTotal, allowanceOvernightTotal, allowanceForeignTotal,
+            festNonGodute, festNonGoduteCount: festWeekend.count,
+            festNonGoduteNomi: festWeekend.nomi,
+            pensionContribution,
             lordo
         };
     }
@@ -8837,10 +8929,18 @@ class App {
         // mesi precedenti. Con paga a zero il netto è zero: le detrazioni
         // non possono superare l'imposta dovuta (niente più 250 € fissi).
         const monthTaxables = [];
+        // Contributo fondo pensione deducibile dall'imponibile IRPEF
+        // fino a 5.164,57 €/anno (tetto cumulato da gennaio); INPS
+        // resta sul lordo pieno. La trattenuta del mese corrente
+        // riduce il netto per intero, anche oltre il tetto.
+        let pensionDedCum = 0;
         for (let m = 1; m <= monthNum; m++) {
             const key = `${year}-${String(m).padStart(2, '0')}`;
-            const lordoM = (m === monthNum) ? parts.lordo : this._salaryMonthParts(key).lordo;
-            monthTaxables.push((lordoM - this._inpsContributo(lordoM)));
+            const partsM = (m === monthNum) ? parts : this._salaryMonthParts(key);
+            const dedMese = Math.min(partsM.pensionContribution,
+                Math.max(0, 5164.57 - pensionDedCum));
+            pensionDedCum += dedMese;
+            monthTaxables.push(partsM.lordo - this._inpsContributo(partsM.lordo) - dedMese);
         }
         // Mesi con reddito da gennaio a `upto`: le detrazioni annuali
         // spettano solo per il periodo lavorato (vedi _fiscoCumulato).
@@ -8856,7 +8956,7 @@ class App {
         const detrConiuge = Math.max(0, cur.detrConiuge - prev.detrConiuge);
         const sommaEsente = Math.max(0, cur.sommaEsente - prev.sommaEsente);
         const trattamentoIntegrativo = Math.max(0, cur.trattamento - prev.trattamento);
-        const netto = Math.max(0, parts.lordo - inps - irpef - addizionali - addComunale + sommaEsente + trattamentoIntegrativo);
+        const netto = Math.max(0, parts.lordo - inps - irpef - addizionali - addComunale - parts.pensionContribution + sommaEsente + trattamentoIntegrativo);
 
         return {
             month: monthStr,
@@ -8870,6 +8970,10 @@ class App {
             allowanceReturnTotal: parts.allowanceReturnTotal,
             allowanceOvernightTotal: parts.allowanceOvernightTotal,
             allowanceForeignTotal: parts.allowanceForeignTotal,
+            festNonGodute: parts.festNonGodute,
+            festNonGoduteCount: parts.festNonGoduteCount,
+            festNonGoduteNomi: parts.festNonGoduteNomi,
+            pensionContribution: parts.pensionContribution,
             lordo: parts.lordo,
             netto,
             inps,
@@ -8907,7 +9011,11 @@ class App {
         }
         return {
             hasDependentSpouse: !!s.hasDependentSpouse,
-            comunale: rates ? { rates, esente: s.addComunaleEsenzione || 0 } : null
+            comunale: rates ? { rates, esente: s.addComunaleEsenzione || 0 } : null,
+            // Metodo busta paga: totali annui anno precedente (0/vuoto
+            // = stima sull'anno in corso).
+            addRegionaleAnnua: s.addRegionaleAnnua > 0 ? s.addRegionaleAnnua : 0,
+            addComunaleAnnua: s.addComunaleAnnua > 0 ? s.addComunaleAnnua : 0
         };
     }
 
@@ -8962,6 +9070,7 @@ class App {
                     ${stats.allowanceOvernightTotal > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">- Ind. Pernott.</span> <span>€ ${this.formatMoney(stats.allowanceOvernightTotal)}</span></div>` : ''}
                     ${stats.allowanceForeignTotal > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">- Ind. Estero</span> <span>€ ${this.formatMoney(stats.allowanceForeignTotal)}</span></div>` : ''}
                     ${stats.allowance === 0 ? `<div class="data-row"><span>Indennità</span> <strong>€ 0,00</strong></div>` : ''}
+                    ${stats.festNonGodute > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">- Festività non godute (${stats.festNonGoduteNomi.join(', ')})</span> <span>€ ${this.formatMoney(stats.festNonGodute)}</span></div>` : ''}
 
                     <div class="data-row" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:5px; padding-top:5px;">
                         <span>TOTALE LORDO</span> <strong class="text-white">€ ${this.formatMoney(stats.lordo)}</strong>
@@ -8974,15 +9083,16 @@ class App {
                     <div class="data-row"><span>IRPEF netta del mese (cumulato annuo)</span> <span>− € ${this.formatMoney(stats.irpef)}</span></div>
                     ${stats.detrazioni > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">di cui detrazioni applicate</span> <span>€ ${this.formatMoney(stats.detrazioni)}</span></div>` : ''}
                     ${stats.detrConiuge > 0 ? `<div class="data-row"><span style="color:#aaa; padding-left:10px;">- Detrazione coniuge a carico (TUIR art. 12)</span> <span>€ ${this.formatMoney(stats.detrConiuge)}</span></div>` : ''}
-                    <div class="data-row"><span>Addizionale regionale Lombardia</span> <span>− € ${this.formatMoney(stats.addizionali)}</span></div>
-                    ${stats.settings.comune ? `<div class="data-row"><span>Addizionale comunale ${stats.settings.comune}${stats.settings.addComunaleAnno ? ` (aliquota ${stats.settings.addComunaleAnno})` : ''}</span> <span>− € ${this.formatMoney(stats.addComunale)}</span></div>` : ''}
+                    <div class="data-row"><span>Addizionale regionale Lombardia${stats.settings.addRegionaleAnnua > 0 ? ' (anno precedente, 11 rate)' : ''}</span> <span>− € ${this.formatMoney(stats.addizionali)}</span></div>
+                    ${(stats.settings.comune || stats.settings.addComunaleAnnua > 0) ? `<div class="data-row"><span>Addizionale comunale${stats.settings.comune ? ' ' + stats.settings.comune : ''}${stats.settings.addComunaleAnnua > 0 ? ' (anno precedente, 11 rate)' : (stats.settings.addComunaleAnno ? ` (aliquota ${stats.settings.addComunaleAnno})` : '')}</span> <span>− € ${this.formatMoney(stats.addComunale)}</span></div>` : ''}
+                    ${stats.pensionContribution > 0 ? `<div class="data-row"><span>Fondo pensione (COMETA ${stats.settings.pensionFundRate}%)</span> <span>− € ${this.formatMoney(stats.pensionContribution)}</span></div>` : ''}
                     ${stats.sommaEsente > 0 ? `<div class="data-row"><span>Somma esente cuneo fiscale</span> <span>+ € ${this.formatMoney(stats.sommaEsente)}</span></div>` : ''}
                     ${stats.trattamentoIntegrativo > 0 ? `<div class="data-row"><span>Trattamento integrativo</span> <span>+ € ${this.formatMoney(stats.trattamentoIntegrativo)}</span></div>` : ''}
                     <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid rgba(255,255,255,0.1); margin-top:5px; padding-top:8px;">
                         <span>NETTO STIMATO</span>
                         <strong class="text-gold" style="font-size:1.5rem;">€ ${this.formatMoney(stats.netto)}</strong>
                     </div>
-                    <div style="font-size:0.72rem; color:#aaa; margin-top:6px;">Stima, non è il cedolino: IRPEF e detrazioni sono calcolate sul lordo cumulato da gennaio. Non include tredicesima, conguaglio, altri familiari a carico e oneri detraibili.${stats.settings.comune ? '' : ' Addizionale comunale non inclusa: imposta il Comune nelle impostazioni dello stipendio.'}</div>
+                    <div style="font-size:0.72rem; color:#aaa; margin-top:6px;">Stima, non è il cedolino: IRPEF e detrazioni sono calcolate sul lordo cumulato da gennaio. Non include tredicesima, conguaglio, altri familiari a carico e oneri detraibili.${(stats.settings.comune || stats.settings.addComunaleAnnua > 0) ? '' : ' Addizionale comunale non inclusa: imposta il Comune nelle impostazioni dello stipendio.'}</div>
                 </div>
             `;
 
@@ -9012,6 +9122,9 @@ class App {
                 });
                 const resBox = document.getElementById('comune-results');
                 if (resBox) resBox.innerHTML = '';
+                if (form.elements['pensionFund']) {
+                    this.togglePensionRate(!!form.elements['pensionFund'].checked);
+                }
                 this.refreshPushStatus();
             }
         } catch (e) {
