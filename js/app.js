@@ -1204,7 +1204,10 @@ class App {
         const existingDates = new Set(reports.map(r => r.date).filter(Boolean));
 
         // Stats (Current Month Hours)
-        const monthReports = reports.filter(r => r.date && r.date.startsWith(currentMonthKey));
+        // Regola Fabio (14 dic 2026): le ferie contano nelle Ore Mese,
+        // ma solo quando arriva quel giorno. Report futuri (es. ferie
+        // gia' segnata per il 22) esclusi fino alla loro data.
+        const monthReports = reports.filter(r => r.date && r.date.startsWith(currentMonthKey) && r.date <= todayStr);
         let totalHours = 0;
         let daysWorked = 0;
         monthReports.forEach(r => {
