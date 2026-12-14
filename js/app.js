@@ -2928,9 +2928,11 @@ class App {
     renderLeaveBalance() {
         const box = document.getElementById('leave-balance');
         if (!box || !window.SaldoFerie) return;
-        const todayMonth = new Date().toISOString().slice(0, 7);
+        const now = new Date();
+        const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0')
+            + '-' + String(now.getDate()).padStart(2, '0');
         const res = window.SaldoFerie.compute(
-            Store.getLeaveSettings(), Store.getReports(), todayMonth);
+            Store.getLeaveSettings(), Store.getReports(), todayStr);
         const fmt = (n) => (Math.round(n * 100) / 100).toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
         const meseLabel = (ym) => {
             const nomi = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
@@ -2959,7 +2961,7 @@ class App {
                 ${nessuno
                     ? `<p class="leave-balance-invite">Inserisci le ore di ferie e permessi già accantonate nelle impostazioni di questa pagina (ingranaggio in alto → "Ferie e permessi"), con il mese a cui si riferiscono: qui vedrai le ore residue aggiornate con i tuoi report.</p>`
                     : `<div class="leave-balance-cols">${colonna('Ferie residue', res.ferie)}${colonna('Permessi residui', res.permessi)}</div>
-                       <div class="leave-balance-from">Come nel cedolino: Residuo AP + Maturato - Goduto = Saldo (il residuo AP &egrave; gi&agrave; nel saldo, non si somma due volte). Accantonate a ${meseLabel(res.startMonth)}.</div>`}
+                       <div class="leave-balance-from">Come nel cedolino: Residuo AP + Maturato - Goduto = Saldo (il residuo AP &egrave; gi&agrave; nel saldo, non si somma due volte). Maturazione il 15 del mese successivo, goduto dal suo giorno. Accantonate a ${meseLabel(res.startMonth)}.</div>`}
             </div>`;
     }
 

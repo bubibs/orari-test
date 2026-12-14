@@ -76,17 +76,49 @@ const SaldoFerie = (function () {
     // Ore usate: report con assenza del tipo chiesto, dal mese di
     // riferimento in poi. Solo i report passati dal chiamante (gia'
     // isolati per utente da Store.getReports).
-    function usedHours(reports, tipo, startMonth) {
+    function usedHours(reports, tipo, startMonth, todayStr) {
         let sum = 0;
         (reports || []).forEach(r => {
             if (!r) return;
             const absence = String(r.absence || '').trim().toLowerCase();
             if (absence !== tipo) return;
-            const month = String(r.date || '').slice(0, 7);
+            const date = String(r.date || '').slice(0, 10);
+            const month = date.slice(0, 7);
             if (!isMonthKey(month) || month < startMonth) return;
+            // Goduto solo dal suo giorno (regola Fabio 14 dic 2026):
+            // una ferie futura prenotata non scala il saldo finche'
+            // non arriva quel giorno.
+            if (todayStr && date > todayStr) return;
             sum += parseHours(r.totalHours);
         });
         return sum;
+    }
+
+    // Mesi di maturazione gia' entrati nel saldo a oggi.
+    // Regola Fabio (14 dic 2026): la maturazione di un mese entra
+    // il 15 del mese successivo (dicembre entra il 15 gennaio).
+    // Il mese di riferimento e' l'ancora del cedolino: il suo saldo
+    // (iniziale + maturazione del mese) e' gia' quello mostrato,
+    // quindi conta subito; i mesi successivi entrano il 15 del
+    // mese dopo. Esempio riferimento novembre 2026: il 14 dic
+    // conta solo novembre, il 14 gen ancora solo novembre, il
+    // 15 gen entra dicembre.
+    function addMonths(monthKey, n) {
+        const [y, m] = monthKey.split('-').map(Number);
+        const idx = y * 12 + (m - 1) + n;
+        return Math.floor(idx / 12) + '-' + String(idx % 12 + 1).padStart(2, '0');
+    }
+    function monthsCredited(startMonth, todayStr) {
+        if (!isMonthKey(startMonth) || !todayStr) return 0;
+        if (todayStr < startMonth + '-01') return 0;
+        let credited = 1; // mese di riferimento (ancora cedolino)
+        for (let i = 1; i < 600; i++) {
+            const month = addMonths(startMonth, i);
+            const creditDate = addMonths(month, 1) + '-15';
+            if (creditDate <= todayStr) credited++;
+            else break;
+        }
+        return credited;
     }
 
     function round2(n) {
@@ -98,10 +130,15 @@ const SaldoFerie = (function () {
     // Per ciascun tipo: configurato solo se mese di riferimento valido
     // e ore iniziali presenti (anche 0 esplicito); altrimenti il
     // riquadro invita a inserirle invece di mostrare un numero falso.
-    function compute(settings, reports, todayMonth) {
+    function compute(settings, reports, today) {
         const s = settings || {};
         const startMonth = normalizeMonthValue(s.leaveBalanceStartMonth);
-        const months = startMonth ? monthsAccrued(startMonth, todayMonth) : 0;
+        // today: 'YYYY-MM-DD' (app) oppure 'YYYY-MM' (vecchi test:
+        // fine mese). Maturazione il 15 del mese successivo e
+        // goduto dal suo giorno richiedono la data completa.
+        const todayStr = isMonthKey(today) ? today + '-28' : String(today || '').slice(0, 10);
+        const todayMonth = todayStr.slice(0, 7);
+        const months = startMonth ? monthsCredited(startMonth, todayStr) : 0;
 
         function one(tipo, initialField, accrualField, defaultAccrual, prevYearField) {
             const initial = numOrNull(s[initialField]);
@@ -111,7 +148,7 @@ const SaldoFerie = (function () {
                 return { configurato: false, iniziale: initial, maturazioneMensile: accrual };
             }
             const maturate = round2(accrual * months);
-            const usate = round2(usedHours(reports, tipo, startMonth));
+            const usate = round2(usedHours(reports, tipo, startMonth, todayStr));
             const residue = round2(initial + maturate - usate);
             // Scomposizione tipo cedolino (14 dic 2026): Residuo AP
             // (anno precedente, campo dedicato) + Maturato anno
@@ -125,9 +162,11 @@ const SaldoFerie = (function () {
             // AP + Maturato AC - Saldo, cosi' le quattro righe del
             // riquadro tornano sempre al centesimo.
             const residuoAP = numOrNull(s[prevYearField]);
-            const sameYear = startMonth.slice(0, 4) === String(todayMonth).slice(0, 4);
+            const lastCredited = addMonths(startMonth, Math.max(months, 1) - 1);
+            const monthsFromJan = (Number(lastCredited.slice(0, 4)) - Number(startMonth.slice(0, 4))) * 12
+                + Number(lastCredited.slice(5, 7));
             const maturatoAC = residuoAP === null ? null
-                : round2(accrual * (sameYear ? Number(String(todayMonth).slice(5, 7)) : months));
+                : round2(accrual * monthsFromJan);
             const godutoAC = residuoAP === null ? null
                 : round2(residuoAP + maturatoAC - residue);
             return {
@@ -172,6 +211,7 @@ const SaldoFerie = (function () {
         normalizeMonthValue: normalizeMonthValue,
         numOrNull: numOrNull,
         monthsAccrued: monthsAccrued,
+        monthsCredited: monthsCredited,
         usedHours: usedHours,
         compute: compute,
         cloudPayload: cloudPayload
