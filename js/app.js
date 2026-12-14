@@ -3754,13 +3754,15 @@ class App {
         }
         // Addizionali: se l'utente ha inserito il totale annuo
         // dell'anno precedente (metodo busta paga), la trattenuta
-        // cumulata e' totale/11 per ogni mese gennaio-novembre
-        // (dicembre zero); altrimenti stima sull'anno in corso.
+        // cumulata e' totale/11 per ogni mese gennaio-ottobre
+        // (novembre e dicembre zero: buste 2026, rate presenti ad
+        // aprile/agosto/ottobre con residui coerenti con fine a
+        // ottobre, assenti a novembre); altrimenti stima in corso.
         const addizionali = (opts && opts.addRegionaleAnnua > 0)
-            ? opts.addRegionaleAnnua / 11 * Math.min(upto, 11)
+            ? opts.addRegionaleAnnua / 11 * Math.min(upto, 10)
             : this._addizionaleRegionaleLombardia(redditoAnnuoPrevisto) / 12 * upto;
         const addComunale = (opts && opts.addComunaleAnnua > 0)
-            ? opts.addComunaleAnnua / 11 * Math.min(upto, 11)
+            ? opts.addComunaleAnnua / 11 * Math.min(upto, 10)
             : ((opts && opts.comunale)
                 ? this._addizionaleComunale(redditoAnnuoPrevisto, opts.comunale) / 12 * upto
                 : 0);
@@ -3822,8 +3824,10 @@ class App {
         const festNonGodute = festWeekend.count * giornaliera;
 
         // Fondo pensione (COMETA): percentuale sulla retribuzione
-        // utile (base incl. patto + indennita' trasferta + festivita'
-        // non godute; agosto 2026: 2% x (3.533,96 + 1.035) = 91,38).
+        // utile TFR, che in busta e' esattamente base incl. patto +
+        // indennita' trasferta + festivita' non godute (verificato
+        // aprile/agosto/ottobre/novembre 2026: es. novembre
+        // 3.533,96 + 360 + 350,07 = 4.244,03, 2% = 84,88).
         const pensionContribution = (settings.pensionFund && settings.pensionFundRate > 0)
             ? settings.pensionFundRate / 100 * (base + allowance + festNonGodute)
             : 0;
