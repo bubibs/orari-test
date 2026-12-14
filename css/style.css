@@ -2071,6 +2071,9 @@ html, body {
     line-height: 1.45;
 }
 
+.leave-balance-rows { margin-top:6px; border-top:1px solid rgba(255,255,255,0.08); }
+.leave-balance-row { display:flex; justify-content:space-between; gap:8px; font-size:0.8rem; color:var(--text-muted); padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); white-space:nowrap; }
+.leave-balance-row-strong { color:var(--primary); font-weight:700; border-bottom:none; }
 .leave-balance-from {
     font-size: 0.75rem;
     color: var(--text-muted);

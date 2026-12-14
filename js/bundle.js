@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '41651c554dd5'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '08300ee0c854'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -1620,7 +1620,8 @@ const Store = {
     // Stipendio invita a inserirlo invece di mostrare un numero falso.
     getLeaveSettings() {
         const FIELDS = ['leaveBalanceStartMonth', 'vacationInitialHours',
-            'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
+            'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly',
+            'vacationPrevYearHours', 'permitPrevYearHours'];
         const all = this._getSettingsMap();
         const months = Object.keys(all)
             .filter(k => /^\d{4}-\d{2}$/.test(k))
@@ -1636,6 +1637,14 @@ const Store = {
                 }
             }
         });
+        // Residuo anno precedente (cedolino): preset solo per Fabio
+        // (primario), ferie 40 h e permessi 51,50 h dal 2025, finche'
+        // non salva valori diversi sul cloud. Altri utenti: assente.
+        const user = window.Auth ? window.Auth.getCurrentUser() : null;
+        if (!user || user.isPrimary) {
+            if (out.vacationPrevYearHours === undefined) out.vacationPrevYearHours = 40;
+            if (out.permitPrevYearHours === undefined) out.permitPrevYearHours = 51.5;
+        }
         return out;
     },
 
@@ -2396,7 +2405,9 @@ const SaldoFerie = (function () {
         'vacationInitialHours',
         'permitInitialHours',
         'vacationAccrualMonthly',
-        'permitAccrualMonthly'
+        'permitAccrualMonthly',
+        'vacationPrevYearHours',
+        'permitPrevYearHours'
     ];
 
     // Valori di partenza modificabili per la maturazione mensile
@@ -2480,7 +2491,7 @@ const SaldoFerie = (function () {
         const startMonth = normalizeMonthValue(s.leaveBalanceStartMonth);
         const months = startMonth ? monthsAccrued(startMonth, todayMonth) : 0;
 
-        function one(tipo, initialField, accrualField, defaultAccrual) {
+        function one(tipo, initialField, accrualField, defaultAccrual, prevYearField) {
             const initial = numOrNull(s[initialField]);
             const accrualSaved = numOrNull(s[accrualField]);
             const accrual = accrualSaved === null ? defaultAccrual : accrualSaved;
@@ -2489,6 +2500,24 @@ const SaldoFerie = (function () {
             }
             const maturate = round2(accrual * months);
             const usate = round2(usedHours(reports, tipo, startMonth));
+            const residue = round2(initial + maturate - usate);
+            // Scomposizione tipo cedolino (14 dic 2026): Residuo AP
+            // (anno precedente, campo dedicato) + Maturato anno
+            // corrente - Goduto anno corrente = Saldo. Il saldo NON
+            // cambia: e' quello gia' calcolato sopra (iniziale al
+            // riferimento + maturate dal riferimento - usate), e il
+            // Residuo AP e' gia' dentro l'iniziale, non si somma una
+            // seconda volta. Maturato AC = maturazione mensile x mesi
+            // da gennaio al mese corrente (se riferimento e oggi sono
+            // nello stesso anno); Goduto AC e' la voce di pareggio
+            // AP + Maturato AC - Saldo, cosi' le quattro righe del
+            // riquadro tornano sempre al centesimo.
+            const residuoAP = numOrNull(s[prevYearField]);
+            const sameYear = startMonth.slice(0, 4) === String(todayMonth).slice(0, 4);
+            const maturatoAC = residuoAP === null ? null
+                : round2(accrual * (sameYear ? Number(String(todayMonth).slice(5, 7)) : months));
+            const godutoAC = residuoAP === null ? null
+                : round2(residuoAP + maturatoAC - residue);
             return {
                 configurato: true,
                 iniziale: initial,
@@ -2496,15 +2525,18 @@ const SaldoFerie = (function () {
                 mesi: months,
                 maturate: maturate,
                 usate: usate,
-                residue: round2(initial + maturate - usate)
+                residue: residue,
+                residuoAP: residuoAP,
+                maturatoAC: maturatoAC,
+                godutoAC: godutoAC
             };
         }
 
         return {
             startMonth: startMonth,
             mesi: months,
-            ferie: one('ferie', 'vacationInitialHours', 'vacationAccrualMonthly', DEFAULT_ACCRUAL.ferie),
-            permessi: one('permesso', 'permitInitialHours', 'permitAccrualMonthly', DEFAULT_ACCRUAL.permessi)
+            ferie: one('ferie', 'vacationInitialHours', 'vacationAccrualMonthly', DEFAULT_ACCRUAL.ferie, 'vacationPrevYearHours'),
+            permessi: one('permesso', 'permitInitialHours', 'permitAccrualMonthly', DEFAULT_ACCRUAL.permessi, 'permitPrevYearHours')
         };
     }
 
@@ -5426,6 +5458,9 @@ const Views = {
                         <div class="form-group"><label>Mese di riferimento</label><input type="month" name="leaveBalanceStartMonth"></div>
                         <div class="form-group"><label>Ore ferie maturate al mese</label><input type="number" name="vacationAccrualMonthly" step="0.01" min="0"></div>
                         <div class="form-group"><label>Ore permessi maturate al mese</label><input type="number" name="permitAccrualMonthly" step="0.01" min="0"></div>
+                        <div class="form-group"><label>Ferie anno precedente (residuo AP cedolino)</label><input type="number" name="vacationPrevYearHours" step="0.01" min="0" placeholder="es. 40"></div>
+                        <div class="form-group"><label>Permessi anno precedente (residuo AP cedolino)</label><input type="number" name="permitPrevYearHours" step="0.01" min="0" placeholder="es. 51,50"></div>
+                        <small style="font-size:0.75rem; color:var(--text-muted); display:block;">Come nel cedolino: Residuo AP + Maturato anno corrente - Goduto = Saldo. Il residuo AP &egrave; gi&agrave; dentro le ore accantonate, non si somma una seconda volta.</small>
                     </div>
 
                     <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
@@ -6519,6 +6554,7 @@ class App {
                 const row = { ...all[m] };
                 ['leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours',
                     'vacationAccrualMonthly', 'permitAccrualMonthly',
+                    'vacationPrevYearHours', 'permitPrevYearHours',
                     'pensionFundRate', 'nonCompeteAmount',
                     'addRegionaleAnnua', 'addComunaleAnnua'].forEach(k => {
                     if (row[k] === undefined || row[k] === null || row[k] === '') delete row[k];
@@ -8023,11 +8059,14 @@ class App {
             const p = String(ym).split('-');
             return `${nomi[Number(p[1]) - 1]} ${p[0]}`;
         };
+        const riga = (label, val, forte) => `<div class="leave-balance-row${forte ? ' leave-balance-row-strong' : ''}"><span>${label}</span><span>${fmt(val)} h</span></div>`;
         const colonna = (titolo, d) => d.configurato
             ? `<div class="leave-balance-col">
                    <div class="leave-balance-label">${titolo}</div>
                    <div class="leave-balance-value">${fmt(d.residue)} h</div>
-                   <div class="leave-balance-detail">${fmt(d.iniziale)} accantonate + ${fmt(d.maturate)} maturate (${d.mesi} ${d.mesi === 1 ? 'mese' : 'mesi'} × ${fmt(d.maturazioneMensile)} h) − ${fmt(d.usate)} usate</div>
+                   ${d.residuoAP !== null && d.residuoAP !== undefined
+                       ? `<div class="leave-balance-rows">${riga('Residuo AP', d.residuoAP)}${riga('Maturato', d.maturatoAC)}${riga('Goduto', -d.godutoAC)}${riga('Saldo', d.residue, true)}</div>`
+                       : `<div class="leave-balance-detail">${fmt(d.iniziale)} accantonate + ${fmt(d.maturate)} maturate - ${fmt(d.usate)} usate</div>`}
                </div>`
             : `<div class="leave-balance-col">
                    <div class="leave-balance-label">${titolo}</div>
@@ -8041,7 +8080,7 @@ class App {
                 ${nessuno
                     ? `<p class="leave-balance-invite">Inserisci le ore di ferie e permessi già accantonate nelle impostazioni di questa pagina (ingranaggio in alto → "Ferie e permessi"), con il mese a cui si riferiscono: qui vedrai le ore residue aggiornate con i tuoi report.</p>`
                     : `<div class="leave-balance-cols">${colonna('Ferie residue', res.ferie)}${colonna('Permessi residui', res.permessi)}</div>
-                       <div class="leave-balance-from">Accantonate a ${meseLabel(res.startMonth)}, usate dai report da quel mese in poi.</div>`}
+                       <div class="leave-balance-from">Come nel cedolino: Residuo AP + Maturato - Goduto = Saldo (il residuo AP &egrave; gi&agrave; nel saldo, non si somma due volte). Accantonate a ${meseLabel(res.startMonth)}.</div>`}
             </div>`;
     }
 
@@ -8507,7 +8546,7 @@ class App {
         // mandati al cloud (il backend li scriverebbe come 0, azzerando
         // un saldo gia' inserito) ne' salvati in locale come 0.
         const leave = {};
-        ['vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+        ['vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'vacationPrevYearHours', 'permitPrevYearHours'].forEach(k => {
             if (fd.has(k)) {
                 const v = String(fd.get(k) || '').trim();
                 if (v !== '') {
@@ -8560,7 +8599,8 @@ class App {
                 // saldo gia' inserito).
                 const row = { ...Store.getSettings(realMonth), ...leave };
                 ['leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours',
-                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    'vacationAccrualMonthly', 'permitAccrualMonthly',
+                    'vacationPrevYearHours', 'permitPrevYearHours', 'vacationPrevYearHours', 'permitPrevYearHours'].forEach(k => {
                     if (row[k] === undefined || row[k] === null || row[k] === '') delete row[k];
                 });
                 API._post('saveSettings', { month: realMonth, ...row });
@@ -9133,7 +9173,7 @@ class App {
                 // con i valori di partenza modificabili se mai salvata.
                 const leave = Store.getLeaveSettings();
                 ['vacationInitialHours', 'permitInitialHours', 'leaveBalanceStartMonth',
-                    'vacationAccrualMonthly', 'permitAccrualMonthly'].forEach(k => {
+                    'vacationAccrualMonthly', 'permitAccrualMonthly', 'vacationPrevYearHours', 'permitPrevYearHours'].forEach(k => {
                     if (!form.elements[k]) return;
                     if (leave[k] !== undefined) form.elements[k].value = leave[k];
                     else if (k === 'vacationAccrualMonthly') form.elements[k].value = 13.33;

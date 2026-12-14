@@ -324,7 +324,8 @@ export const Store = {
     // Stipendio invita a inserirlo invece di mostrare un numero falso.
     getLeaveSettings() {
         const FIELDS = ['leaveBalanceStartMonth', 'vacationInitialHours',
-            'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly'];
+            'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly',
+            'vacationPrevYearHours', 'permitPrevYearHours'];
         const all = this._getSettingsMap();
         const months = Object.keys(all)
             .filter(k => /^\d{4}-\d{2}$/.test(k))
@@ -340,6 +341,14 @@ export const Store = {
                 }
             }
         });
+        // Residuo anno precedente (cedolino): preset solo per Fabio
+        // (primario), ferie 40 h e permessi 51,50 h dal 2025, finche'
+        // non salva valori diversi sul cloud. Altri utenti: assente.
+        const user = window.Auth ? window.Auth.getCurrentUser() : null;
+        if (!user || user.isPrimary) {
+            if (out.vacationPrevYearHours === undefined) out.vacationPrevYearHours = 40;
+            if (out.permitPrevYearHours === undefined) out.permitPrevYearHours = 51.5;
+        }
         return out;
     },
 

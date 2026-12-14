@@ -27,11 +27,11 @@ const SHEET_PUSH = "PushSubscriptions";
 // festivita' non godute) e totali annui delle addizionali dell'anno
 // precedente da dividere in 11 rate (addRegionaleAnnua,
 // addComunaleAnnua). Partono vuoti come i campi ferie.
-var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua'];
-var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua'];
+var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
+var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
 // Numerici facoltativi (saldo ferie/permessi + campi busta paga): in
 // una riga nuova restano vuoti (non 0) finche' l'utente non li compila.
-var SETTINGS_OPTIONAL_NUMERIC = ['vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua'];
+var SETTINGS_OPTIONAL_NUMERIC = ['vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
 // Colonne nuove (v2.3 + saldo ferie/permessi + busta paga): se la cella
 // e' vuota il campo NON viene restituito (cosi' il client mantiene il
 // suo default locale: es. coniuge a carico e promemoria 18:00 per
@@ -39,7 +39,7 @@ var SETTINGS_OPTIONAL_NUMERIC = ['vacationInitialHours', 'permitInitialHours', '
 // ferie/permessi, cella vuota = saldo iniziale non ancora inserito;
 // per i campi busta paga, cella vuota = non ancora compilati).
 // Un valore esplicito false/0 viene invece restituito come tale.
-var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua'];
+var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
 
 // Id dell'utente primario (colonna isPrimary nel foglio Users), o ''
 // se non trovato. Serve ad attribuire le righe storiche senza userId.
@@ -590,6 +590,8 @@ function saveSettings(params) {
     if (params.nonCompeteAmount !== undefined) upd.nonCompeteAmount = parseNum(params.nonCompeteAmount);
     if (params.addRegionaleAnnua !== undefined) upd.addRegionaleAnnua = parseNum(params.addRegionaleAnnua);
     if (params.addComunaleAnnua !== undefined) upd.addComunaleAnnua = parseNum(params.addComunaleAnnua);
+    if (params.vacationPrevYearHours !== undefined) upd.vacationPrevYearHours = parseNum(params.vacationPrevYearHours);
+    if (params.permitPrevYearHours !== undefined) upd.permitPrevYearHours = parseNum(params.permitPrevYearHours);
 
     const data = sheet.getDataRange().getValues();
     const headers = data.length > 0 ? data[0] : SETTINGS_HEADERS;

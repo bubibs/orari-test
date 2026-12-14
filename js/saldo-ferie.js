@@ -17,7 +17,9 @@ const SaldoFerie = (function () {
         'vacationInitialHours',
         'permitInitialHours',
         'vacationAccrualMonthly',
-        'permitAccrualMonthly'
+        'permitAccrualMonthly',
+        'vacationPrevYearHours',
+        'permitPrevYearHours'
     ];
 
     // Valori di partenza modificabili per la maturazione mensile
@@ -101,7 +103,7 @@ const SaldoFerie = (function () {
         const startMonth = normalizeMonthValue(s.leaveBalanceStartMonth);
         const months = startMonth ? monthsAccrued(startMonth, todayMonth) : 0;
 
-        function one(tipo, initialField, accrualField, defaultAccrual) {
+        function one(tipo, initialField, accrualField, defaultAccrual, prevYearField) {
             const initial = numOrNull(s[initialField]);
             const accrualSaved = numOrNull(s[accrualField]);
             const accrual = accrualSaved === null ? defaultAccrual : accrualSaved;
@@ -110,6 +112,24 @@ const SaldoFerie = (function () {
             }
             const maturate = round2(accrual * months);
             const usate = round2(usedHours(reports, tipo, startMonth));
+            const residue = round2(initial + maturate - usate);
+            // Scomposizione tipo cedolino (14 dic 2026): Residuo AP
+            // (anno precedente, campo dedicato) + Maturato anno
+            // corrente - Goduto anno corrente = Saldo. Il saldo NON
+            // cambia: e' quello gia' calcolato sopra (iniziale al
+            // riferimento + maturate dal riferimento - usate), e il
+            // Residuo AP e' gia' dentro l'iniziale, non si somma una
+            // seconda volta. Maturato AC = maturazione mensile x mesi
+            // da gennaio al mese corrente (se riferimento e oggi sono
+            // nello stesso anno); Goduto AC e' la voce di pareggio
+            // AP + Maturato AC - Saldo, cosi' le quattro righe del
+            // riquadro tornano sempre al centesimo.
+            const residuoAP = numOrNull(s[prevYearField]);
+            const sameYear = startMonth.slice(0, 4) === String(todayMonth).slice(0, 4);
+            const maturatoAC = residuoAP === null ? null
+                : round2(accrual * (sameYear ? Number(String(todayMonth).slice(5, 7)) : months));
+            const godutoAC = residuoAP === null ? null
+                : round2(residuoAP + maturatoAC - residue);
             return {
                 configurato: true,
                 iniziale: initial,
@@ -117,15 +137,18 @@ const SaldoFerie = (function () {
                 mesi: months,
                 maturate: maturate,
                 usate: usate,
-                residue: round2(initial + maturate - usate)
+                residue: residue,
+                residuoAP: residuoAP,
+                maturatoAC: maturatoAC,
+                godutoAC: godutoAC
             };
         }
 
         return {
             startMonth: startMonth,
             mesi: months,
-            ferie: one('ferie', 'vacationInitialHours', 'vacationAccrualMonthly', DEFAULT_ACCRUAL.ferie),
-            permessi: one('permesso', 'permitInitialHours', 'permitAccrualMonthly', DEFAULT_ACCRUAL.permessi)
+            ferie: one('ferie', 'vacationInitialHours', 'vacationAccrualMonthly', DEFAULT_ACCRUAL.ferie, 'vacationPrevYearHours'),
+            permessi: one('permesso', 'permitInitialHours', 'permitAccrualMonthly', DEFAULT_ACCRUAL.permessi, 'permitPrevYearHours')
         };
     }
 
