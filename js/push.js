@@ -272,8 +272,8 @@ const PushReminder = {
 
     // Controlla se oggi serve il promemoria e, se si', lo mostra.
     // Ritorna: 'sent' | 'disabled' | 'no-permission' | 'not-workday' |
-    // 'done' (report gia' compilato) | 'already' (gia' mostrato oggi) |
-    // 'unsupported' | 'failed'.
+    // 'too-early' (prima delle 18:00) | 'done' (report gia' compilato) |
+    // 'already' (gia' mostrato oggi) | 'unsupported' | 'failed'.
     async checkAndNotify(now) {
         const date = now || new Date();
         const dateStr = this.todayStr(date);
@@ -281,6 +281,12 @@ const PushReminder = {
         if (!this.isSupported()) return 'unsupported';
         if (this.permission() !== 'granted') return 'no-permission';
         if (!this.isWorkDay(date)) return 'not-workday';
+        // Mai prima delle 18:00: init() e l'intervallo di 5 minuti
+        // chiamano questo controllo a qualsiasi ora (recupero dopo le
+        // 18:00), quindi la guardia oraria deve stare qui. Senza, aprendo
+        // l'app la mattina di un giorno lavorativo con il report ancora
+        // da compilare la notifica partiva subito (bug 14 dic 2026).
+        if (date.getHours() < this.REMINDER_HOUR) return 'too-early';
         if (this.hasReportForDate(dateStr)) return 'done';
         if (this.wasShownToday(dateStr)) return 'already';
         const shown = await this.showNotification(dateStr);
