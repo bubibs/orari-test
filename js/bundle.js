@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = 'bbe1b3ccfe12'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'd9267f399d67'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -4684,7 +4684,11 @@ const PushReminder = {
     },
 
     _shownKey(dateStr) {
-        return `test_tecnosistem_reminder_shown_${this._currentUserId()}_${dateStr}`;
+        // Suffisso _18: conta solo la notifica serale (>=18:00). La
+        // vecchia chiave senza suffisso poteva essere marcata da una
+        // notifica mattutina (bug 14 dic 2026) e sopprimeva quella
+        // delle 18:00 dello stesso giorno.
+        return `test_tecnosistem_reminder_shown_18_${this._currentUserId()}_${dateStr}`;
     },
 
     wasShownToday(dateStr) {
