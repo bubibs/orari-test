@@ -2957,11 +2957,11 @@ class App {
         const nessuno = !res.ferie.configurato && !res.permessi.configurato;
         box.innerHTML = `
             <div class="card leave-balance-card">
-                <div class="leave-balance-title"><i class="ph ph-sun-horizon"></i> Saldo ferie e permessi</div>
+                <div class="leave-balance-title"><i class="ph ph-sun-horizon"></i> Saldo ferie e permessi a oggi</div>
                 ${nessuno
                     ? `<p class="leave-balance-invite">Inserisci le ore di ferie e permessi già accantonate nelle impostazioni di questa pagina (ingranaggio in alto → "Ferie e permessi"), con il mese a cui si riferiscono: qui vedrai le ore residue aggiornate con i tuoi report.</p>`
                     : `<div class="leave-balance-cols">${colonna('Ferie residue', res.ferie)}${colonna('Permessi residui', res.permessi)}</div>
-                       <div class="leave-balance-from">Come nel cedolino: Residuo AP + Maturato - Goduto = Saldo (il residuo AP &egrave; gi&agrave; nel saldo, non si somma due volte). Maturazione il 15 del mese successivo, goduto dal suo giorno. Accantonate a ${meseLabel(res.startMonth)}.</div>`}
+                       <div class="leave-balance-from">Come nel cedolino: Residuo AP + Maturato - Goduto = Saldo (il residuo AP &egrave; gi&agrave; nel saldo, non si somma due volte). Saldo a oggi, indipendente dal mese selezionato: maturazione il 15 del mese successivo, goduto dal suo giorno. Accantonate a ${meseLabel(res.startMonth)}.</div>`}
             </div>`;
     }
 
