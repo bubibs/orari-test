@@ -26,7 +26,7 @@ const PushReminder = {
     // Si genera con: npx web-push generate-vapid-keys
     // La chiave PRIVATA non va mai nel codice: va nei segreti del Worker.
     // Finche' e' vuota, niente sottoscrizione push: solo promemoria locale.
-    VAPID_PUBLIC_KEY: 'BK-t0mJfOWFyOdk7EPtIjB2NmrE22j4UzHyYlwzf3CB5ctYLeurPH4A3HFd-FzRma8mchDcPjZTtj_-9eYo3mgI',
+    VAPID_PUBLIC_KEY: 'BD3lMzo3MjM6xDQROtDwwV5T4P9NxklddNLl4N3M6XGZA2i3IXowGt4G83ndTP5OuimiSGVENnkSelccOYKmE4E',
 
     REMINDER_HOUR: 18,
     CHECK_INTERVAL_MS: 5 * 60 * 1000,
@@ -198,6 +198,19 @@ const PushReminder = {
             const reg = await this.ensureServiceWorker();
             if (!reg) return { ok: false, reason: 'failed' };
             let sub = await reg.pushManager.getSubscription();
+            // Rotazione chiave VAPID: una sottoscrizione creata con la
+            // chiave vecchia non puo' ricevere push firmate con la nuova
+            // (Apple risponde 403). Se la chiave salvata differisce,
+            // cancella la vecchia sottoscrizione e ricreala con la nuova.
+            if (sub && sub.options && sub.options.applicationServerKey) {
+                const current = new Uint8Array(sub.options.applicationServerKey);
+                const wanted = this._urlBase64ToUint8Array(this.VAPID_PUBLIC_KEY);
+                const same = current.length === wanted.length && current.every((b, i) => b === wanted[i]);
+                if (!same) {
+                    try { await sub.unsubscribe(); } catch (e) { /* ricrea comunque */ }
+                    sub = null;
+                }
+            }
             if (!sub) {
                 sub = await reg.pushManager.subscribe({
                     userVisibleOnly: true,

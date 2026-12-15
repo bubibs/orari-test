@@ -105,7 +105,9 @@ async function vapidJwt(endpoint, vapidPublicKeyB64, vapidPrivateKeyB64, subject
     const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     const data = new TextEncoder().encode(`${header}.${payload}`);
     const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, data);
-    return `${header}.${payload}.${b64urlEncode(derToRaw(sig))}`;
+    // WebCrypto restituisce gia' la firma grezza R||S (64 byte), non DER:
+    // convertirla di nuovo corrompe la firma e Apple risponde 403.
+    return `${header}.${payload}.${b64urlEncode(new Uint8Array(sig))}`;
 }
 
 // Cifra il payload secondo RFC 8291 (Content-Encoding: aes128gcm).
@@ -118,24 +120,32 @@ async function encryptPayload(subscription, plaintext, vapidPublicKeyB64) {
     const clientPub = await crypto.subtle.importKey('raw', clientPubRaw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
     const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(
         { name: 'ECDH', public: clientPub }, serverKeys.privateKey, 256));
-    // HKDF-Extract con sale = auth secret (RFC 8291, sezione 3.4).
-    const hmacKey = await crypto.subtle.importKey('raw', authSecret, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const prk = new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, sharedSecret));
-    const context = concatBytes(
+    // RFC 8291 sezione 3.4: PRK_key = HKDF-Extract(auth, segreto ECDH);
+    // IKM = HKDF-Expand(PRK_key, "WebPush: info"||0x00||ua_pub||as_pub, 32).
+    // Poi RFC 8188: PRK = HKDF-Extract(salt, IKM); CEK e nonce da
+    // HKDF-Expand(PRK, "Content-Encoding: ..."||0x00, 16/12).
+    const hmac = async (keyBytes, data) => {
+        const k = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        return new Uint8Array(await crypto.subtle.sign('HMAC', k, data));
+    };
+    const prkKey = await hmac(authSecret, sharedSecret);
+    const ikmInfo = concatBytes(
         new TextEncoder().encode('WebPush: info'), new Uint8Array([0]),
         clientPubRaw, serverPubRaw);
-    const cekInfo = concatBytes(new TextEncoder().encode('Content-Encoding: aes128gcm'), new Uint8Array([0]), context);
-    const nonceInfo = concatBytes(new TextEncoder().encode('Content-Encoding: nonce'), new Uint8Array([0]), context);
+    const ikm = await hkdfExpand(prkKey, ikmInfo, 32);
+    const prk = await hmac(salt, ikm);
+    const cekInfo = concatBytes(new TextEncoder().encode('Content-Encoding: aes128gcm'), new Uint8Array([0]));
+    const nonceInfo = concatBytes(new TextEncoder().encode('Content-Encoding: nonce'), new Uint8Array([0]));
     const cek = await hkdfExpand(prk, cekInfo, 16);
     const nonce = await hkdfExpand(prk, nonceInfo, 12);
     const aesKey = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['encrypt']);
-    // Padding aes128gcm: 2 byte di lunghezza (0) + payload.
-    const plain = concatBytes(new Uint8Array([0, 0]), new TextEncoder().encode(plaintext));
+    // Padding aes128gcm (RFC 8188): payload + delimitatore 0x02 finale.
+    const plain = concatBytes(new TextEncoder().encode(plaintext), new Uint8Array([2]));
     const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aesKey, plain));
     const recordSize = new Uint8Array(4);
     new DataView(recordSize.buffer).setUint32(0, 4096);
     return {
-        body: concatBytes(salt, recordSize, serverPubRaw, ciphertext),
+        body: concatBytes(salt, recordSize, new Uint8Array([serverPubRaw.length]), serverPubRaw, ciphertext),
         saltB64: b64urlEncode(salt),
         serverPubB64: b64urlEncode(serverPubRaw)
     };
@@ -154,8 +164,6 @@ async function sendWebPush(rem, env) {
         method: 'POST',
         headers: {
             'Content-Encoding': 'aes128gcm',
-            'Encryption': `salt=${enc.saltB64}`,
-            'Crypto-Key': `dh=${enc.serverPubB64};p256ecdsa=${env.VAPID_PUBLIC_KEY}`,
             'Authorization': `vapid t=${jwt},k=${env.VAPID_PUBLIC_KEY}`,
             'TTL': '3600'
         },
