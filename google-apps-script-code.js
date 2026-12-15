@@ -84,6 +84,7 @@ function doPost(e) {
   if (action === 'getPushSubscriptions') return getPushSubscriptions(params);
   if (action === 'getResetRequests') return getResetRequests(params);
   if (action === 'updateResetRequest') return updateResetRequest(params);
+  if (action === 'runDailyReminders') return runDailyReminders(params);
 
   return ContentService.createTextOutput(JSON.stringify({success:false, error:'Unknown action'})).setMimeType(ContentService.MimeType.JSON);
 }
@@ -1083,7 +1084,7 @@ function isReminderEnabled(ss, userId, primaryUserId, currentMonth) {
             const rowUserId = (uIdx > -1) ? String(row[uIdx] || '').trim() : '';
             const mine = (rowUserId !== '') ? (rowUserId === uid) : (uid !== '' && uid === primaryUserId);
             if (!mine) continue;
-            const month = String(row[mIdx] || '').trim();
+            const month = (row[mIdx] instanceof Date) ? Utilities.formatDate(row[mIdx], Session.getScriptTimeZone(), 'yyyy-MM') : String(row[mIdx] || '').trim();
             const val = row[rIdx];
             if (val === '' || val === null || val === undefined) continue;
             const b = (val === true || val === 1 || String(val).toLowerCase() === 'true');
@@ -1221,15 +1222,56 @@ function sendDailyReminders() {
     return { success: true, sent: 0, dryRun: true, pending: toNotify.length, skippedDisabled: skippedDisabled };
   }
 
-  const resp = UrlFetchApp.fetch(relayUrl, {
+  // PUSH_RELAY_URL puo' essere la base del Worker: normalizza a /send
+  // (causa HTTP 404 15 dic 2026: POST sulla root del Worker).
+  const relayEndpoint = /\/send\/?$/.test(relayUrl) ? relayUrl : relayUrl.replace(/\/+$/, '') + '/send';
+  if (toNotify.length === 0) {
+    return { success: true, sent: 0, relayStatus: 200, skippedDisabled: skippedDisabled };
+  }
+  const resp = UrlFetchApp.fetch(relayEndpoint, {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + relaySecret },
     payload: JSON.stringify({ reminders: toNotify }),
     muteHttpExceptions: true
   });
-  Logger.log('PUSH relay ' + todayStr + ': HTTP ' + resp.getResponseCode() + ' ' + resp.getContentText());
-  return { success: true, sent: toNotify.length, relayStatus: resp.getResponseCode(), skippedDisabled: skippedDisabled };
+  const relayText = resp.getContentText();
+  Logger.log('PUSH relay ' + todayStr + ': HTTP ' + resp.getResponseCode() + ' ' + relayText);
+  let relay = {};
+  try { relay = JSON.parse(relayText); } catch (e) { /* log sopra */ }
+  // Prune endpoint morti (404/410 Apple): cancellali dal foglio.
+  const goneEndpoints = (relay.results || []).filter(r => r.status === 404 || r.status === 410).map(r => String(r.endpoint));
+  if (goneEndpoints.length) {
+    try {
+      const sh = ss.getSheetByName(SHEET_PUSH);
+      const vals = sh.getDataRange().getValues();
+      for (let i = vals.length - 1; i >= 1; i--) {
+        if (goneEndpoints.indexOf(String(vals[i][3])) > -1) sh.deleteRow(i + 1);
+      }
+      Logger.log('PUSH prune: rimossi ' + goneEndpoints.length + ' endpoint gone.');
+    } catch (e) { Logger.log('PUSH prune fallito: ' + e); }
+  }
+  return { success: resp.getResponseCode() === 200, sent: relay.sent || 0, gone: relay.gone || 0, failed: relay.failed || 0, relayStatus: resp.getResponseCode(), skippedDisabled: skippedDisabled };
+}
+
+function runDailyReminders(params) {
+  const props = PropertiesService.getScriptProperties();
+  const expected = props.getProperty('PUSH_RELAY_SECRET') || '';
+  if (!expected || !params || params.secret !== expected) {
+    return ContentService.createTextOutput(JSON.stringify({success:false, error:'Unauthorized'})).setMimeType(ContentService.MimeType.JSON);
+  }
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+    const today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    if (props.getProperty('PUSH_LAST_RUN_DATE') === today && !params.force) {
+      return ContentService.createTextOutput(JSON.stringify({success:true, skipped:'already-run', date:today})).setMimeType(ContentService.MimeType.JSON);
+    }
+    const result = sendDailyReminders();
+    if (!result.skipped && (result.relayStatus === 200 || result.sent === 0)) props.setProperty('PUSH_LAST_RUN_DATE', today);
+    return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+  } finally { lock.releaseLock(); }
 }
 
 // Crea (una volta sola) il trigger giornaliero ore 18:00 per

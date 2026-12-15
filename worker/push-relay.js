@@ -165,6 +165,18 @@ async function sendWebPush(rem, env) {
 }
 
 export default {
+    async scheduled(event, env, ctx) {
+        const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(event.scheduledTime));
+        const hour = Number(parts.find(p => p.type === 'hour').value);
+        const minute = Number(parts.find(p => p.type === 'minute').value);
+        if (hour !== 18 || minute > 4) return;
+        if (!env.APPS_SCRIPT_URL || !env.RELAY_SECRET) { console.error('scheduled: secret mancanti'); return; }
+        const res = await fetch(env.APPS_SCRIPT_URL + '?action=runDailyReminders', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ secret: env.RELAY_SECRET }), redirect: 'follow'
+        });
+        console.log('scheduled 18:00 Roma -> Apps Script HTTP', res.status, await res.text());
+    },
     async fetch(request, env) {
         const url = new URL(request.url);
         if (request.method === 'GET' && url.pathname === '/') {

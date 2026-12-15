@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '6561341a5dee'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'd1f838d09572'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -4884,12 +4884,14 @@ const PushReminder = {
                     : 'test_tecnosistem_push_subscription';
                 localStorage.setItem(key, JSON.stringify(sub));
             } catch (e) { /* ignora */ }
+            let cloudOk = false;
             try {
                 if (window.API && typeof window.API.savePushSubscription === 'function') {
-                    await window.API.savePushSubscription(sub.toJSON ? sub.toJSON() : sub);
+                    const r = await window.API.savePushSubscription(sub.toJSON ? sub.toJSON() : sub);
+                    cloudOk = !r || r.success !== false;
                 }
-            } catch (e) { /* il cloud la ricevera' dopo il deploy */ }
-            return { ok: true, reason: 'subscribed' };
+            } catch (e) { console.warn('Sync sottoscrizione push cloud fallita:', e); }
+            return { ok: true, reason: 'subscribed', cloudOk };
         } catch (e) {
             console.warn('Sottoscrizione push fallita:', e);
             return { ok: false, reason: 'failed' };
@@ -5010,8 +5012,8 @@ const PushReminder = {
                 const localKey = (window.Store && window.Store.getUserKey && window.Store.KEYS)
                     ? window.Store.getUserKey(window.Store.KEYS.PUSH_SUBSCRIPTION)
                     : null;
-                const hasLocal = localKey ? localStorage.getItem(localKey) : null;
-                if (!hasLocal) await this.subscribe();
+                // Re-sync a OGNI avvio: endpoint cloud vecchio/gone si aggiorna.
+                await this.subscribe();
             }
         } catch (e) { /* best-effort: il promemoria locale resta attivo */ }
         try { await this.checkAndNotify(); } catch (e) { /* ignora */ }
