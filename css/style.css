@@ -2086,3 +2086,84 @@ html, body {
     line-height: 1.5;
     margin: 0;
 }
+
+/* --- Atmosfera natalizia 1-25 dic (neve discreta + lucine testata) --- */
+.app-header { position: relative; }
+.christmas-lights {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 1px);
+    left: 10px; right: 10px; height: 8px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; z-index: 1;
+}
+.christmas-lights span {
+    width: 5px; height: 5px; border-radius: 50%;
+    box-shadow: 0 0 6px 1px currentColor;
+    animation: christmasTwinkle 1.6s ease-in-out infinite alternate;
+}
+@keyframes christmasTwinkle { from { opacity: 0.35; } to { opacity: 1; } }
+#christmas-snow {
+    position: fixed; inset: 0; overflow: hidden;
+    pointer-events: none; z-index: 1;
+}
+#christmas-snow span {
+    position: absolute; top: -6px; border-radius: 50%;
+    background: #fff; will-change: transform;
+    animation: christmasFall linear infinite;
+}
+#christmas-snow.christmas-paused span { animation-play-state: paused; }
+@keyframes christmasFall {
+    from { transform: translate3d(0, -6px, 0); }
+    to { transform: translate3d(var(--drift, 0px), 105vh, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .christmas-lights span { animation: none; }
+    #christmas-snow { display: none; }
+}
+
+/* Cappellino Babbo Natale: solo 25 dicembre, sul titolo */
+.logo-area { position: relative; }
+.christmas-hat {
+    position: absolute; top: -12px; right: -20px;
+    width: 26px; height: 18px; pointer-events: none; z-index: 2;
+    background: #dc2626; border-radius: 26px 26px 4px 4px;
+    transform: rotate(18deg); transform-origin: bottom left;
+}
+.christmas-hat::before {
+    content: ''; position: absolute; left: -3px; right: -3px; bottom: -4px;
+    height: 7px; background: #fff; border-radius: 6px;
+}
+.christmas-hat::after {
+    content: ''; position: absolute; top: -6px; right: -5px;
+    width: 10px; height: 10px; background: #fff; border-radius: 50%;
+}
+/* Augurio Capodanno 1 gennaio */
+#newyear-greeting {
+    position: fixed; inset: 0; z-index: 200;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(2, 6, 23, 0.55); padding: 20px;
+}
+.newyear-card {
+    background: #0f172a; border: 1px solid rgba(255, 215, 0, 0.45);
+    border-radius: 18px; padding: 26px 30px; text-align: center;
+    color: var(--text); max-width: 320px; width: 100%;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.55);
+}
+.newyear-emoji { font-size: 2.4rem; }
+.newyear-card h2 { color: var(--primary); margin: 8px 0 4px; }
+.newyear-card p { color: var(--text-muted); margin: 0 0 16px; }
+#newyear-confetti {
+    position: fixed; inset: 0; overflow: hidden;
+    pointer-events: none; z-index: 201;
+}
+#newyear-confetti span {
+    position: absolute; top: -12px; width: 7px; height: 11px;
+    border-radius: 2px; will-change: transform;
+    animation: newyearFall linear forwards;
+}
+@keyframes newyearFall {
+    from { transform: translate3d(0, -12px, 0) rotate(0deg); opacity: 1; }
+    to { transform: translate3d(var(--drift, 0px), 105vh, 0) rotate(640deg); opacity: 0.85; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #newyear-confetti { display: none; }
+}

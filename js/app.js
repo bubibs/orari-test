@@ -502,8 +502,116 @@ class App {
         this.init();
     }
 
+    // Atmosfera natalizia (opzione 3 scelta da Fabio 16 dic 2026):
+    // neve discreta + lucine in testata, solo 1-25 dicembre (ora
+    // Europe/Rome), ogni anno; dal 26 dicembre sparisce da sola.
+    // Niente tocchi bloccati (pointer-events none), sotto l'interfaccia,
+    // titolo/tricolore invariati, pausa a scheda nascosta e niente
+    // movimento con prefers-reduced-motion.
+    // Augurio di Capodanno: overlay discreto + coriandoli brevi alla
+    // prima apertura del 1 gennaio (una volta al giorno, ogni anno),
+    // si chiude col pulsante o da solo dopo 10 secondi. Niente push
+    // a mezzanotte.
+    initNewYearGreeting() {
+        try {
+            const year = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', year: 'numeric' }).format(new Date());
+            const key = 'test_tecnosistem_newyear_' + year;
+            try { if (localStorage.getItem(key) === '1') return; localStorage.setItem(key, '1'); } catch (e) { /* mostra comunque */ }
+            if (document.getElementById('newyear-greeting')) return;
+            const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const overlay = document.createElement('div');
+            overlay.id = 'newyear-greeting';
+            overlay.innerHTML = '<div class="newyear-card"><div class="newyear-emoji" aria-hidden="true">🎆</div>'
+                + '<h2>Buon ' + year + '!</h2><p>Auguri di buon anno da Orari TS.</p>'
+                + '<button type="button" class="btn btn-primary">Grazie!</button></div>';
+            document.body.appendChild(overlay);
+            const close = () => { overlay.remove(); const c = document.getElementById('newyear-confetti'); if (c) c.remove(); };
+            overlay.querySelector('button').addEventListener('click', close);
+            setTimeout(close, 10000);
+            if (!reduced) {
+                const confetti = document.createElement('div');
+                confetti.id = 'newyear-confetti';
+                confetti.setAttribute('aria-hidden', 'true');
+                const colors = ['#f87171', '#fbbf24', '#34d399', '#60a5fa', '#f472b6', '#ffd700'];
+                for (let i = 0; i < 40; i++) {
+                    const piece = document.createElement('span');
+                    piece.style.left = (Math.random() * 100) + '%';
+                    piece.style.background = colors[i % colors.length];
+                    piece.style.animationDuration = (2.6 + Math.random() * 1.8) + 's';
+                    piece.style.animationDelay = (Math.random() * 0.8) + 's';
+                    piece.style.setProperty('--drift', ((Math.random() * 80) - 40) + 'px');
+                    confetti.appendChild(piece);
+                }
+                document.body.appendChild(confetti);
+                setTimeout(() => confetti.remove(), 6000);
+            }
+        } catch (e) { /* augurio facoltativo */ }
+    }
+
+    initChristmas() {
+        try {
+            const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', month: 'numeric', day: 'numeric' }).formatToParts(new Date());
+            const month = Number(parts.find(x => x.type === 'month').value);
+            const day = Number(parts.find(x => x.type === 'day').value);
+            // Capodanno: augurio in-app alla prima apertura del 1 gennaio
+            // (niente push a mezzanotte: non svegliamo nessuno).
+            if (month === 1 && day === 1) { this.initNewYearGreeting(); return; }
+            if (month !== 12 || day < 1 || day > 25) return;
+            if (document.getElementById('christmas-snow')) return;
+            // Cappellino di Babbo Natale SOLO il 25 dicembre, discreto
+            // sul titolo in testata.
+            if (day === 25) {
+                const logo = document.querySelector('.logo-area');
+                if (logo && !logo.querySelector('.christmas-hat')) {
+                    const hat = document.createElement('span');
+                    hat.className = 'christmas-hat';
+                    hat.setAttribute('aria-hidden', 'true');
+                    logo.appendChild(hat);
+                }
+            }
+            const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            // Lucine colorate in cima alla testata.
+            const header = document.querySelector('.app-header');
+            if (header) {
+                const lights = document.createElement('div');
+                lights.className = 'christmas-lights';
+                lights.setAttribute('aria-hidden', 'true');
+                const colors = ['#f87171', '#fbbf24', '#34d399', '#60a5fa', '#f472b6'];
+                for (let i = 0; i < 18; i++) {
+                    const bulb = document.createElement('span');
+                    bulb.style.background = colors[i % colors.length];
+                    bulb.style.color = colors[i % colors.length];
+                    bulb.style.animationDelay = (i * 0.18) + 's';
+                    lights.appendChild(bulb);
+                }
+                header.appendChild(lights);
+            }
+            if (reduced) return; // lucine statiche, niente neve in movimento
+            const snow = document.createElement('div');
+            snow.id = 'christmas-snow';
+            snow.setAttribute('aria-hidden', 'true');
+            for (let i = 0; i < 22; i++) {
+                const flake = document.createElement('span');
+                const size = 2 + Math.random() * 3;
+                flake.style.left = (Math.random() * 100) + '%';
+                flake.style.width = size + 'px';
+                flake.style.height = size + 'px';
+                flake.style.opacity = String(0.35 + Math.random() * 0.45);
+                flake.style.animationDuration = (9 + Math.random() * 9) + 's';
+                flake.style.animationDelay = (-Math.random() * 18) + 's';
+                flake.style.setProperty('--drift', ((Math.random() * 40) - 20) + 'px');
+                snow.appendChild(flake);
+            }
+            document.body.appendChild(snow);
+            document.addEventListener('visibilitychange', () => {
+                snow.classList.toggle('christmas-paused', document.hidden);
+            });
+        } catch (e) { /* atmosfera facoltativa: mai bloccare l'app */ }
+    }
+
     async init() {
         console.log('[init] Starting initialization...');
+        this.initChristmas();
 
         // Controllo aggiornamenti (banner poco invasivo se c'e' una
         // versione nuova online; mai ricarica automatica). Non blocca
