@@ -509,13 +509,18 @@ class App {
     // titolo/tricolore invariati, pausa a scheda nascosta e niente
     // movimento con prefers-reduced-motion.
     // Augurio di Capodanno: overlay discreto + coriandoli brevi alla
-    // prima apertura del 1 gennaio (una volta al giorno, ogni anno),
+    // prima apertura dal 1 gennaio in poi (anche l'8 gennaio),
+    // una volta l'anno per utente/dispositivo,
     // si chiude col pulsante o da solo dopo 10 secondi. Niente push
     // a mezzanotte.
     initNewYearGreeting() {
         try {
             const year = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', year: 'numeric' }).format(new Date());
-            const key = 'test_tecnosistem_newyear_' + year;
+            // Visto una volta l'anno per utente su questo dispositivo
+            // (chiave namespaced come le altre dell'app; il cloud
+            // richiederebbe una colonna backend dedicata).
+            let key = 'test_tecnosistem_newyear_' + year;
+            try { if (window.Store && Store.getUserKey) key = Store.getUserKey(key); } catch (e) { /* chiave base */ }
             try { if (localStorage.getItem(key) === '1') return; localStorage.setItem(key, '1'); } catch (e) { /* mostra comunque */ }
             if (document.getElementById('newyear-greeting')) return;
             const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -555,7 +560,7 @@ class App {
             const day = Number(parts.find(x => x.type === 'day').value);
             // Capodanno: augurio in-app alla prima apertura del 1 gennaio
             // (niente push a mezzanotte: non svegliamo nessuno).
-            if (month === 1 && day === 1) { this.initNewYearGreeting(); return; }
+            if (month === 1) { this.initNewYearGreeting(); return; } // prima apertura dal 1 gennaio (anche l'8), una volta l'anno
             if (month !== 12 || day < 1 || day > 25) return;
             if (document.getElementById('christmas-snow')) return;
             // Cappellino di Babbo Natale SOLO il 25 dicembre, discreto
@@ -628,6 +633,7 @@ class App {
         const currentUser = Auth.getCurrentUser();
         console.log('[init] Current user:', currentUser?.id, currentUser?.isPrimary);
         this.updateAuthUI(currentUser);
+        this.initChristmas(); // augurio Capodanno con chiave per-utente dopo login
 
         if (!currentUser) {
             console.log('[init] No current user, navigating to login');
