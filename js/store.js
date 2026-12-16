@@ -165,10 +165,13 @@ export const Store = {
             nonCompeteAmount: 500,
             addRegionaleAnnua: 791.45,
             addComunaleAnnua: 346.55,
-            // Promemoria report ore 18:00: attivo di default per Fabio
-            // (l'ha chiesto lui); i nuovi utenti partono con il
-            // promemoria spento e lo attivano dalle impostazioni.
-            reminderReport18: true
+            // Promemoria report: attivo di default per TUTTI gli
+            // utenti alle 18:00 (richiesta Fabio 16 dic 2026); ognuno
+            // puo' cambiare orario o spegnerlo dalle impostazioni e
+            // attiva le notifiche sul proprio dispositivo con il
+            // pulsante "Attiva notifiche" (permesso del telefono).
+            reminderReport18: true,
+            reminderTime: '18:00'
         } : {
             baseSalary: 0,
             hourlyRate: 0,
@@ -190,7 +193,8 @@ export const Store = {
             nonCompeteAmount: 0,
             addRegionaleAnnua: 0,
             addComunaleAnnua: 0,
-            reminderReport18: false
+            reminderReport18: true,
+            reminderTime: '18:00'
         };
 
         // 3b. Ereditarietà PER CAMPO: la riga scelta (mese M, oppure
@@ -564,6 +568,7 @@ export const Store = {
                         // parseFloat lo ridurrebbe all'anno. Il foglio puo'
                         // restituirlo come data ISO: normalizza a YYYY-MM.
                         if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        if (k === 'reminderTime') { const m = /(\d{1,2}):(\d{2})/.exec(String(val[k] || '')); parsedVal[k] = m ? String(Math.min(23, +m[1])).padStart(2, '0') + ':' + m[2] : '18:00'; return; }
                         if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
@@ -599,6 +604,7 @@ export const Store = {
                             // parseFloat lo ridurrebbe all'anno. Il foglio puo'
                             // restituirlo come data ISO: normalizza a YYYY-MM.
                             if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        if (k === 'reminderTime') { const m = /(\d{1,2}):(\d{2})/.exec(String(val[k] || '')); parsedVal[k] = m ? String(Math.min(23, +m[1])).padStart(2, '0') + ':' + m[2] : '18:00'; return; }
                             if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;

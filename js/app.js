@@ -322,9 +322,10 @@ const Views = {
                     <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
                         <label>Notifiche</label>
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="checkbox" name="reminderReport18"> Promemoria report ore 18:00
+                            <input type="checkbox" name="reminderReport18"> Promemoria report
                         </label>
-                        <small style="font-size:0.75rem; color:var(--text-muted);">Alle 18:00 dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
+                        <div class="form-group" style="margin-top:8px;"><label>Orario promemoria</label><input type="time" name="reminderTime" value="18:00" step="60" min="06:00" max="22:59"></div>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">All'orario scelto (default 18:00) dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. L'orario è personale e si salva sul cloud. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
                         <div id="push-status" style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;"></div>
                         <button type="button" class="btn btn-sm" onclick="app.enablePushNotifications()" style="margin-top:6px; width:auto;">Attiva notifiche</button>
                     </div>
@@ -3335,15 +3336,15 @@ class App {
         if (!window.PushReminder) { box.textContent = ''; return; }
         const st = window.PushReminder.getStatus();
         if (!st.supported) {
-            box.textContent = 'Questo browser non può inviare notifiche: alle 18:00 non ti arriverà nessun promemoria. Prova ad aprire Orari TS da un altro browser.';
+            box.textContent = 'Questo browser non può inviare notifiche: non ti arriverà nessun promemoria report. Prova ad aprire Orari TS da un altro browser.';
             return;
         }
         if (st.permission === 'denied') {
-            box.textContent = 'Hai bloccato le notifiche: alle 18:00 non ti avviseremo se manca il report di oggi. Riattivale dalle impostazioni del browser o del telefono, poi torna qui.';
+            box.textContent = 'Hai bloccato le notifiche: non ti avviseremo se manca il report di oggi. Riattivale dalle impostazioni del browser o del telefono, poi torna qui.';
             return;
         }
         if (st.permission !== 'granted') {
-            box.textContent = 'Notifiche spente: alle 18:00 non ti avviseremo se non hai ancora compilato il report di oggi. Premi "Attiva notifiche" qui sotto e consenti quando te lo chiede il telefono.';
+            box.textContent = 'Notifiche spente: non ti avviseremo se non hai ancora compilato il report di oggi. Premi "Attiva notifiche" qui sotto e consenti quando te lo chiede il telefono.';
             return;
         }
         if (!st.enabled) {
@@ -3361,8 +3362,8 @@ class App {
         } catch (e) { subscribed = true; /* in dubbio, non allarmare */ }
         box.textContent = subscribed
             ? (st.vapidConfigured
-                ? 'Promemoria attivo: alle 18:00 ti avvisa se il report manca (anche ad app chiusa).'
-                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta.')
+                ? `Promemoria attivo: alle ${st.time || '18:00'} ti avvisa se il report manca (anche ad app chiusa).`
+                : `Promemoria attivo: alle ${st.time || '18:00'} ti avvisa se il report manca mentre l'app è aperta.`)
             : 'Promemoria attivo solo ad app aperta: la notifica con app chiusa non è registrata su questo dispositivo. Premi di nuovo "Attiva notifiche" per completare la registrazione.';
         if (st.isIOS) box.textContent += ' Su iPhone funziona solo con Orari TS aggiunto alla schermata Home.';
     }
@@ -3397,7 +3398,7 @@ class App {
             if (form && form.elements['reminderReport18']) form.elements['reminderReport18'].checked = true;
             window.PushReminder.schedule();
         } catch (e) { console.warn('Salvataggio promemoria fallito:', e); }
-        this.showToast('Notifiche attivate: promemoria report ore 18:00 acceso.');
+        this.showToast('Notifiche attivate: promemoria report acceso all\'orario scelto nelle impostazioni.');
         this.refreshPushStatus();
     }
 
@@ -3422,6 +3423,10 @@ class App {
         settings.hasDependentSpouse = !!(form.elements['hasDependentSpouse'] && form.elements['hasDependentSpouse'].checked);
         settings.pensionFund = !!(form.elements['pensionFund'] && form.elements['pensionFund'].checked);
         settings.reminderReport18 = !!(form.elements['reminderReport18'] && form.elements['reminderReport18'].checked);
+        // Orario promemoria personale "HH:MM" (default 18:00): viaggia
+        // sul cloud con le altre impostazioni dell'utente.
+        const rt = String((form.elements['reminderTime'] && form.elements['reminderTime'].value) || '').trim();
+        settings.reminderTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(rt) ? rt : '18:00';
 
         // Saldo ferie/permessi: campi vuoti = non inseriti, NON vanno
         // mandati al cloud (il backend li scriverebbe come 0, azzerando
@@ -3490,6 +3495,8 @@ class App {
             }
         }
 
+        // Nuovo orario promemoria: riprogramma subito il controllo locale.
+        try { if (window.PushReminder) window.PushReminder.schedule(); } catch (e) { /* ignora */ }
         this.toggleSettings();
         this.renderSalary(currentMonth);
     }
@@ -4577,7 +4584,11 @@ class App {
             allowanceReturn,
             allowanceOvernight,
             allowanceForeign,
-            taxRate
+            taxRate,
+            // Default promemoria per ogni nuovo utente: attivo 18:00,
+            // modificabile/spegnibile dalle impostazioni.
+            reminderReport18: true,
+            reminderTime: '18:00'
         };
 
         Store.saveSettings(newSettings, 'default');

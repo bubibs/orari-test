@@ -1,4 +1,4 @@
-# Worker relay push Orari TS (notifiche ad app chiusa, ore 18:00).
+# Worker relay push Orari TS (notifiche ad app chiusa, orario per utente).
 # Deploy (serve un account Cloudflare, gratis):
 #   cd worker
 #   npx wrangler login
@@ -15,4 +15,7 @@ main = "push-relay.js"
 compatibility_date = "2026-12-10"
 
 [triggers]
-crons = ["0 16 * * 1-5", "0 17 * * 1-5"]
+# Ogni minuto 04:00-21:59 UTC lun-ven = 05:00-22:59 Roma (inverno) /
+# 06:00-23:59 (estate): copre gli orari promemoria 06:00-22:59.
+# Deploy SOLO dopo il backend con selezione per orario utente.
+crons = ["*/1 4-21 * * 1-5"]

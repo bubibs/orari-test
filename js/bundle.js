@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '9dde1ecabfd7'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '989c06aeb0a1'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -1461,10 +1461,13 @@ const Store = {
             nonCompeteAmount: 500,
             addRegionaleAnnua: 791.45,
             addComunaleAnnua: 346.55,
-            // Promemoria report ore 18:00: attivo di default per Fabio
-            // (l'ha chiesto lui); i nuovi utenti partono con il
-            // promemoria spento e lo attivano dalle impostazioni.
-            reminderReport18: true
+            // Promemoria report: attivo di default per TUTTI gli
+            // utenti alle 18:00 (richiesta Fabio 16 dic 2026); ognuno
+            // puo' cambiare orario o spegnerlo dalle impostazioni e
+            // attiva le notifiche sul proprio dispositivo con il
+            // pulsante "Attiva notifiche" (permesso del telefono).
+            reminderReport18: true,
+            reminderTime: '18:00'
         } : {
             baseSalary: 0,
             hourlyRate: 0,
@@ -1486,7 +1489,8 @@ const Store = {
             nonCompeteAmount: 0,
             addRegionaleAnnua: 0,
             addComunaleAnnua: 0,
-            reminderReport18: false
+            reminderReport18: true,
+            reminderTime: '18:00'
         };
 
         // 3b. Ereditarietà PER CAMPO: la riga scelta (mese M, oppure
@@ -1860,6 +1864,7 @@ const Store = {
                         // parseFloat lo ridurrebbe all'anno. Il foglio puo'
                         // restituirlo come data ISO: normalizza a YYYY-MM.
                         if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        if (k === 'reminderTime') { const m = /(\d{1,2}):(\d{2})/.exec(String(val[k] || '')); parsedVal[k] = m ? String(Math.min(23, +m[1])).padStart(2, '0') + ':' + m[2] : '18:00'; return; }
                         if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                         let num = parseFloat(val[k]);
                         parsedVal[k] = isNaN(num) ? val[k] : num;
@@ -1895,6 +1900,7 @@ const Store = {
                             // parseFloat lo ridurrebbe all'anno. Il foglio puo'
                             // restituirlo come data ISO: normalizza a YYYY-MM.
                             if (k === 'addComunaleScaglioni') { parsedVal[k] = String(val[k] || ''); return; }
+                        if (k === 'reminderTime') { const m = /(\d{1,2}):(\d{2})/.exec(String(val[k] || '')); parsedVal[k] = m ? String(Math.min(23, +m[1])).padStart(2, '0') + ':' + m[2] : '18:00'; return; }
                             if (k === 'leaveBalanceStartMonth') { parsedVal[k] = val[k] ? this.normalizeMonthKey(String(val[k])) : ''; return; }
                             let num = parseFloat(val[k]);
                             parsedVal[k] = isNaN(num) ? val[k] : num;
@@ -4667,7 +4673,7 @@ if (typeof window !== 'undefined') window.ComuniService = ComuniService;
 
 
     // === MODULE: PUSH ===
-// --- Promemoria report ore 18:00 (notifiche) ---
+// --- Promemoria report a orario configurabile (default 18:00) ---
 // Due livelli, in ordine di completezza:
 //
 // 1) PROMEMORIA LOCALE (funziona gia' ora, senza nient'altro):
@@ -4697,7 +4703,7 @@ const PushReminder = {
     // Finche' e' vuota, niente sottoscrizione push: solo promemoria locale.
     VAPID_PUBLIC_KEY: 'BD3lMzo3MjM6xDQROtDwwV5T4P9NxklddNLl4N3M6XGZA2i3IXowGt4G83ndTP5OuimiSGVENnkSelccOYKmE4E',
 
-    REMINDER_HOUR: 18,
+    DEFAULT_REMINDER_TIME: '18:00',
     CHECK_INTERVAL_MS: 5 * 60 * 1000,
 
     _timer: null,
@@ -4843,6 +4849,23 @@ const PushReminder = {
 
     isEnabled() {
         return this.currentSettings().reminderReport18 === true;
+    },
+
+    // Orario scelto dall'utente (impostazioni, salvato sul cloud per
+    // utente), formato "HH:MM" ora Europe/Rome/telefono. Default
+    // 18:00 per tutti; valori invalidi ricadono sul default.
+    reminderTime() {
+        const v = String(this.currentSettings().reminderTime || '').trim();
+        const m = /^(\d{1,2}):(\d{2})$/.exec(v);
+        if (!m) return this.DEFAULT_REMINDER_TIME;
+        const h = +m[1], min = +m[2];
+        if (h > 23 || min > 59) return this.DEFAULT_REMINDER_TIME;
+        return String(h).padStart(2, '0') + ':' + m[2];
+    },
+
+    _reminderMinutes() {
+        const [h, min] = this.reminderTime().split(':').map(Number);
+        return h * 60 + min;
     },
 
     // --- Service worker ---
@@ -4993,7 +5016,7 @@ const PushReminder = {
 
     // Controlla se oggi serve il promemoria e, se si', lo mostra.
     // Ritorna: 'sent' | 'disabled' | 'no-permission' | 'not-workday' |
-    // 'too-early' (prima delle 18:00) | 'done' (report gia' compilato) |
+    // 'too-early' (prima dell'orario scelto) | 'done' (report gia' compilato) |
     // 'already' (gia' mostrato oggi) | 'unsupported' | 'failed'.
     async checkAndNotify(now) {
         const date = now || new Date();
@@ -5002,12 +5025,12 @@ const PushReminder = {
         if (!this.isSupported()) return 'unsupported';
         if (this.permission() !== 'granted') return 'no-permission';
         if (!this.isWorkDay(date)) return 'not-workday';
-        // Mai prima delle 18:00: init() e l'intervallo di 5 minuti
+        // Mai prima dell'orario scelto: init() e l'intervallo di 5 minuti
         // chiamano questo controllo a qualsiasi ora (recupero dopo le
         // 18:00), quindi la guardia oraria deve stare qui. Senza, aprendo
         // l'app la mattina di un giorno lavorativo con il report ancora
         // da compilare la notifica partiva subito (bug 14 dic 2026).
-        if (date.getHours() < this.REMINDER_HOUR) return 'too-early';
+        if (date.getHours() * 60 + date.getMinutes() < this._reminderMinutes()) return 'too-early';
         if (this.hasReportForDate(dateStr)) return 'done';
         if (this.wasShownToday(dateStr)) {
             // Allinea anche il marcatore condiviso, cosi' una push in
@@ -5033,7 +5056,8 @@ const PushReminder = {
 
     _msUntilNextReminder(from) {
         const now = from || new Date();
-        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), this.REMINDER_HOUR, 0, 0, 0);
+        const [h, min] = this.reminderTime().split(':').map(Number);
+        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0, 0);
         if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
         return target.getTime() - now.getTime();
     },
@@ -5085,6 +5109,7 @@ const PushReminder = {
             supported: this.isSupported(),
             permission: this.permission(),
             enabled: this.isEnabled(),
+            time: this.reminderTime(),
             vapidConfigured: !!this.VAPID_PUBLIC_KEY,
             isIOS: this.isIOS()
         };
@@ -5544,9 +5569,10 @@ const Views = {
                     <div class="form-group" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:10px; padding-top:10px;">
                         <label>Notifiche</label>
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="checkbox" name="reminderReport18"> Promemoria report ore 18:00
+                            <input type="checkbox" name="reminderReport18"> Promemoria report
                         </label>
-                        <small style="font-size:0.75rem; color:var(--text-muted);">Alle 18:00 dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
+                        <div class="form-group" style="margin-top:8px;"><label>Orario promemoria</label><input type="time" name="reminderTime" value="18:00" step="60" min="06:00" max="22:59"></div>
+                        <small style="font-size:0.75rem; color:var(--text-muted);">All'orario scelto (default 18:00) dei giorni lavorativi ti ricorda di compilare il report, solo se non l'hai ancora fatto. L'orario è personale e si salva sul cloud. Tocca la notifica per aprire la compilazione. Su iPhone le notifiche arrivano solo se aggiungi Orari TS alla schermata Home.</small>
                         <div id="push-status" style="font-size:0.75rem; color:var(--text-muted); margin-top:6px;"></div>
                         <button type="button" class="btn btn-sm" onclick="app.enablePushNotifications()" style="margin-top:6px; width:auto;">Attiva notifiche</button>
                     </div>
@@ -8557,15 +8583,15 @@ class App {
         if (!window.PushReminder) { box.textContent = ''; return; }
         const st = window.PushReminder.getStatus();
         if (!st.supported) {
-            box.textContent = 'Questo browser non può inviare notifiche: alle 18:00 non ti arriverà nessun promemoria. Prova ad aprire Orari TS da un altro browser.';
+            box.textContent = 'Questo browser non può inviare notifiche: non ti arriverà nessun promemoria report. Prova ad aprire Orari TS da un altro browser.';
             return;
         }
         if (st.permission === 'denied') {
-            box.textContent = 'Hai bloccato le notifiche: alle 18:00 non ti avviseremo se manca il report di oggi. Riattivale dalle impostazioni del browser o del telefono, poi torna qui.';
+            box.textContent = 'Hai bloccato le notifiche: non ti avviseremo se manca il report di oggi. Riattivale dalle impostazioni del browser o del telefono, poi torna qui.';
             return;
         }
         if (st.permission !== 'granted') {
-            box.textContent = 'Notifiche spente: alle 18:00 non ti avviseremo se non hai ancora compilato il report di oggi. Premi "Attiva notifiche" qui sotto e consenti quando te lo chiede il telefono.';
+            box.textContent = 'Notifiche spente: non ti avviseremo se non hai ancora compilato il report di oggi. Premi "Attiva notifiche" qui sotto e consenti quando te lo chiede il telefono.';
             return;
         }
         if (!st.enabled) {
@@ -8583,8 +8609,8 @@ class App {
         } catch (e) { subscribed = true; /* in dubbio, non allarmare */ }
         box.textContent = subscribed
             ? (st.vapidConfigured
-                ? 'Promemoria attivo: alle 18:00 ti avvisa se il report manca (anche ad app chiusa).'
-                : 'Promemoria attivo: alle 18:00 ti avvisa se il report manca mentre l\'app è aperta.')
+                ? `Promemoria attivo: alle ${st.time || '18:00'} ti avvisa se il report manca (anche ad app chiusa).`
+                : `Promemoria attivo: alle ${st.time || '18:00'} ti avvisa se il report manca mentre l'app è aperta.`)
             : 'Promemoria attivo solo ad app aperta: la notifica con app chiusa non è registrata su questo dispositivo. Premi di nuovo "Attiva notifiche" per completare la registrazione.';
         if (st.isIOS) box.textContent += ' Su iPhone funziona solo con Orari TS aggiunto alla schermata Home.';
     }
@@ -8619,7 +8645,7 @@ class App {
             if (form && form.elements['reminderReport18']) form.elements['reminderReport18'].checked = true;
             window.PushReminder.schedule();
         } catch (e) { console.warn('Salvataggio promemoria fallito:', e); }
-        this.showToast('Notifiche attivate: promemoria report ore 18:00 acceso.');
+        this.showToast('Notifiche attivate: promemoria report acceso all\'orario scelto nelle impostazioni.');
         this.refreshPushStatus();
     }
 
@@ -8644,6 +8670,10 @@ class App {
         settings.hasDependentSpouse = !!(form.elements['hasDependentSpouse'] && form.elements['hasDependentSpouse'].checked);
         settings.pensionFund = !!(form.elements['pensionFund'] && form.elements['pensionFund'].checked);
         settings.reminderReport18 = !!(form.elements['reminderReport18'] && form.elements['reminderReport18'].checked);
+        // Orario promemoria personale "HH:MM" (default 18:00): viaggia
+        // sul cloud con le altre impostazioni dell'utente.
+        const rt = String((form.elements['reminderTime'] && form.elements['reminderTime'].value) || '').trim();
+        settings.reminderTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(rt) ? rt : '18:00';
 
         // Saldo ferie/permessi: campi vuoti = non inseriti, NON vanno
         // mandati al cloud (il backend li scriverebbe come 0, azzerando
@@ -8712,6 +8742,8 @@ class App {
             }
         }
 
+        // Nuovo orario promemoria: riprogramma subito il controllo locale.
+        try { if (window.PushReminder) window.PushReminder.schedule(); } catch (e) { /* ignora */ }
         this.toggleSettings();
         this.renderSalary(currentMonth);
     }
@@ -9799,7 +9831,11 @@ class App {
             allowanceReturn,
             allowanceOvernight,
             allowanceForeign,
-            taxRate
+            taxRate,
+            // Default promemoria per ogni nuovo utente: attivo 18:00,
+            // modificabile/spegnibile dalle impostazioni.
+            reminderReport18: true,
+            reminderTime: '18:00'
         };
 
         Store.saveSettings(newSettings, 'default');

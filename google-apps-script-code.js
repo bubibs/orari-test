@@ -27,7 +27,7 @@ const SHEET_PUSH = "PushSubscriptions";
 // festivita' non godute) e totali annui delle addizionali dell'anno
 // precedente da dividere in 11 rate (addRegionaleAnnua,
 // addComunaleAnnua). Partono vuoti come i campi ferie.
-var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
+var SETTINGS_HEADERS = ['month', 'baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'year', 'userId', 'userEmail', 'comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours', 'reminderTime'];
 var SETTINGS_NUMERIC = ['baseSalary', 'hourlyRate', 'allowanceReturn', 'allowanceOvernight', 'allowanceForeign', 'taxRate', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
 // Numerici facoltativi (saldo ferie/permessi + campi busta paga): in
 // una riga nuova restano vuoti (non 0) finche' l'utente non li compila.
@@ -39,7 +39,7 @@ var SETTINGS_OPTIONAL_NUMERIC = ['vacationInitialHours', 'permitInitialHours', '
 // ferie/permessi, cella vuota = saldo iniziale non ancora inserito;
 // per i campi busta paga, cella vuota = non ancora compilati).
 // Un valore esplicito false/0 viene invece restituito come tale.
-var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours'];
+var SETTINGS_NEW_FIELDS = ['comune', 'addComunaleAliquota', 'addComunaleEsenzione', 'addComunaleAnno', 'addComunaleScaglioni', 'hasDependentSpouse', 'reminderReport18', 'leaveBalanceStartMonth', 'vacationInitialHours', 'permitInitialHours', 'vacationAccrualMonthly', 'permitAccrualMonthly', 'pensionFund', 'pensionFundRate', 'nonCompeteAmount', 'addRegionaleAnnua', 'addComunaleAnnua', 'vacationPrevYearHours', 'permitPrevYearHours', 'reminderTime'];
 
 // Id dell'utente primario (colonna isPrimary nel foglio Users), o ''
 // se non trovato. Serve ad attribuire le righe storiche senza userId.
@@ -254,6 +254,7 @@ function getData(params) {
             }
             if (!mine) return;
 
+            if (s.reminderTime !== undefined) s.reminderTime = normalizeReminderTime_(s.reminderTime, ss.getSpreadsheetTimeZone());
             Object.keys(s).forEach(k => {
                 if (SETTINGS_NUMERIC.indexOf(k) !== -1) {
                     const dVal = String(displaySettings[rowIndex][headersSettings.indexOf(k)] || '');
@@ -581,6 +582,12 @@ function saveSettings(params) {
     if (params.addComunaleScaglioni !== undefined && params.addComunaleScaglioni !== null) upd.addComunaleScaglioni = String(params.addComunaleScaglioni);
     if (params.hasDependentSpouse !== undefined) upd.hasDependentSpouse = parseBool(params.hasDependentSpouse);
     if (params.reminderReport18 !== undefined) upd.reminderReport18 = parseBool(params.reminderReport18);
+    // Orario promemoria personale "HH:MM" (default client 18:00).
+    // Prefisso apostrofo: senza, Sheets converte "17:30" in orario-data.
+    if (params.reminderTime !== undefined && params.reminderTime !== null) {
+        const rt = String(params.reminderTime).trim();
+        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(rt)) upd.reminderTime = "'" + rt;
+    }
     if (params.leaveBalanceStartMonth !== undefined && params.leaveBalanceStartMonth !== null) upd.leaveBalanceStartMonth = String(params.leaveBalanceStartMonth).trim();
     if (params.vacationInitialHours !== undefined) upd.vacationInitialHours = parseNum(params.vacationInitialHours);
     if (params.permitInitialHours !== undefined) upd.permitInitialHours = parseNum(params.permitInitialHours);
@@ -1064,6 +1071,77 @@ function getPushSubscriptions(params) {
 // nessun valore esplicito esiste, vale il default del client (attivo
 // per il primario, spento per gli altri). Serve per NON inviare la push
 // a chi ha spento il promemoria (la sottoscrizione resta nel foglio).
+// Normalizza una cella reminderTime in "HH:MM": stringa (con o senza
+// apostrofo iniziale), Date/ora di Sheets, o frazione di giorno.
+// Valori invalidi/vuoti -> '18:00' (default per tutti gli utenti).
+function normalizeReminderTime_(val, tz) {
+  if (val && typeof val.getTime === 'function' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone(), 'HH:mm');
+  }
+  if (typeof val === 'number' && val >= 0 && val < 1) {
+    const mins = Math.round(val * 24 * 60) % (24 * 60);
+    return String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
+  }
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(val || '').trim().replace(/^'/, ''));
+  if (!m) return '18:00';
+  const h = +m[1], min = +m[2];
+  if (h > 23 || min > 59) return '18:00';
+  return String(h).padStart(2, '0') + ':' + m[2];
+}
+
+// Impostazioni promemoria di un utente: {enabled, time}. Stessa regola
+// di ereditarieta' del client, per campo: mese esplicito piu' recente
+// <= mese corrente, altrimenti 'default', altrimenti default per TUTTI
+// gli utenti (attivo, 18:00) — ognuno puo' spegnerlo/cambiarlo.
+function getReminderSettings(ss, userId, primaryUserId, currentMonth) {
+  const uid = String(userId || '');
+  let enabled = null, time = null, defaultEnabled = null, defaultTime = null;
+  try {
+    const sheet = ss.getSheetByName(SHEET_SETTINGS);
+    if (sheet) {
+      const data = sheet.getDataRange().getValues();
+      if (data && data.length > 1) {
+        const headers = data[0];
+        const mIdx = headers.indexOf('month');
+        const uIdx = headers.indexOf('userId');
+        const rIdx = headers.indexOf('reminderReport18');
+        const tIdx = headers.indexOf('reminderTime');
+        const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+        if (mIdx > -1) {
+          let bestMonthE = '', bestMonthT = '';
+          for (let i = 1; i < data.length; i++) {
+            const row = data[i];
+            const rowUserId = (uIdx > -1) ? String(row[uIdx] || '').trim() : '';
+            const mine = (rowUserId !== '') ? (rowUserId === uid) : (uid !== '' && uid === primaryUserId);
+            if (!mine) continue;
+            const month = (row[mIdx] instanceof Date) ? Utilities.formatDate(row[mIdx], tz, 'yyyy-MM') : String(row[mIdx] || '').trim();
+            if (rIdx > -1) {
+              const val = row[rIdx];
+              if (val !== '' && val !== null && val !== undefined) {
+                const b = (val === true || val === 1 || String(val).toLowerCase() === 'true');
+                if (month === 'default') defaultEnabled = b;
+                else if (/^\d{4}-\d{2}$/.test(month) && month <= currentMonth && month >= bestMonthE) { bestMonthE = month; enabled = b; }
+              }
+            }
+            if (tIdx > -1) {
+              const val = row[tIdx];
+              if (val !== '' && val !== null && val !== undefined) {
+                const rt = normalizeReminderTime_(val, tz);
+                if (month === 'default') defaultTime = rt;
+                else if (/^\d{4}-\d{2}$/.test(month) && month <= currentMonth && month >= bestMonthT) { bestMonthT = month; time = rt; }
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (e) { /* default sotto */ }
+  return {
+    enabled: enabled !== null ? enabled : (defaultEnabled !== null ? defaultEnabled : true),
+    time: time || defaultTime || '18:00'
+  };
+}
+
 function isReminderEnabled(ss, userId, primaryUserId, currentMonth) {
   const uid = String(userId || '');
   let enabled = null;
@@ -1098,7 +1176,7 @@ function isReminderEnabled(ss, userId, primaryUserId, currentMonth) {
   } catch (e) { /* in caso di errore non si blocca l'invio: vedi sotto */ }
   if (enabled !== null) return enabled;
   if (defaultEnabled !== null) return defaultEnabled;
-  return uid !== '' && uid === primaryUserId;
+  return true; // default attivo per tutti gli utenti (16 dic 2026)
 }
 
 // --- Festivita' italiane (giorni rossi) ---
@@ -1137,7 +1215,15 @@ function isFestivitaIT_(data) {
   return pq.getMonth() + 1 === mese && pq.getDate() === giorno;
 }
 
-function sendDailyReminders() {
+// Chiamata dal Worker cron ogni minuto (finestra diurna, lun-ven) e
+// dal trigger Apps Script: seleziona TUTTI gli utenti con sottoscrizione
+// push, promemoria attivo e orario personale raggiunto da 0-4 minuti
+// (finestra di tolleranza per ritardi cron/backend), report di oggi non
+// compilato, e non ancora avvisati oggi (marcatore per utente+giorno in
+// Script Properties). params.force (solo test autenticato): ignora
+// finestra oraria e marcatore. Weekend/festivi: nessuno.
+function sendDailyReminders(params) {
+  params = params || {};
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
   const now = new Date();
@@ -1156,6 +1242,40 @@ function sendDailyReminders() {
   // todayStr resta yyyy-MM-dd per confronti, URL e campo date.
   const todayDisplay = Utilities.formatDate(now, tz, 'dd-MM-yyyy');
 
+  // Sottoscrizioni di TUTTI gli utenti: si avvisa solo chi ha il
+  // promemoria attivo, il cui orario personale e' appena scattato
+  // (0-4 minuti fa, ora Europe/Rome del foglio) e che non e' gia'
+  // stato avvisato oggi. Uscita anticipata se nessuno e' in scadenza:
+  // il Worker chiama ogni minuto, il controllo deve costare poco.
+  const subs = JSON.parse(getPushSubscriptions({}).getContent()).subscriptions || [];
+  const primaryId = getPrimaryUserId(ss);
+  const currentMonth = todayStr.slice(0, 7);
+  const nowParts = Utilities.formatDate(now, tz, 'HH:mm').split(':');
+  const nowMinutes = (+nowParts[0]) * 60 + (+nowParts[1]);
+  const props0 = PropertiesService.getScriptProperties();
+  const sentKey = (sub) => 'PUSH_SENT_' + todayStr + '_' + String(sub.userId || sub.userEmail || sub.endpoint).replace(/[^A-Za-z0-9_@.\-]/g, '_').slice(0, 120);
+  const settingsCache = {};
+  const settingsOf = (sub) => {
+    const key = String(sub.userId || sub.userEmail || '');
+    if (settingsCache[key] === undefined) settingsCache[key] = getReminderSettings(ss, sub.userId, primaryId, currentMonth);
+    return settingsCache[key];
+  };
+  let skippedDisabled = 0, skippedNotDue = 0, skippedAlreadySent = 0;
+  const dueSubs = subs.filter(sub => {
+    if (!sub.endpoint || !sub.keys || !sub.keys.p256dh) return false;
+    const cfg = settingsOf(sub);
+    if (!cfg.enabled) { skippedDisabled++; return false; }
+    if (!params.force) {
+      const tp = cfg.time.split(':');
+      const diff = nowMinutes - ((+tp[0]) * 60 + (+tp[1]));
+      if (diff < 0 || diff > 4) { skippedNotDue++; return false; }
+      if (props0.getProperty(sentKey(sub)) === '1') { skippedAlreadySent++; return false; }
+    }
+    return true;
+  });
+  if (dueSubs.length === 0) {
+    return { success: true, sent: 0, skipped: 'not-due', skippedDisabled: skippedDisabled, skippedNotDue: skippedNotDue, skippedAlreadySent: skippedAlreadySent };
+  }
   // Chi ha gia' compilato il report oggi (per userId o email).
   const done = {};
   try {
@@ -1181,30 +1301,16 @@ function sendDailyReminders() {
     Logger.log('PUSH: lettura Reports fallita: ' + e);
   }
 
-  // Sottoscrizioni degli utenti che devono ancora compilare oggi.
-  // Si avvisa solo chi ha il promemoria 18:00 attivo (impostazione
-  // reminderReport18): chi l'ha spento non riceve nulla.
-  const subs = JSON.parse(getPushSubscriptions({}).getContent()).subscriptions || [];
-  const primaryId = getPrimaryUserId(ss);
-  const currentMonth = todayStr.slice(0, 7);
-  const reminderCache = {};
-  const isOn = (sub) => {
-    const key = String(sub.userId || sub.userEmail || '');
-    if (reminderCache[key] === undefined) reminderCache[key] = isReminderEnabled(ss, sub.userId, primaryId, currentMonth);
-    return reminderCache[key];
-  };
   const toNotify = [];
   const seen = {};
-  let skippedDisabled = 0;
-  subs.forEach(sub => {
-    if (!sub.endpoint || !sub.keys || !sub.keys.p256dh) return;
+  dueSubs.forEach(sub => {
     if (done[String(sub.userId)] || done[String(sub.userEmail || '').toLowerCase()]) return;
-    if (!isOn(sub)) { skippedDisabled++; return; }
     if (seen[sub.endpoint]) return;
     seen[sub.endpoint] = true;
     toNotify.push({
       userId: sub.userId,
       userName: sub.userName,
+      userEmail: sub.userEmail,
       endpoint: sub.endpoint,
       keys: sub.keys,
       title: 'Orari TS \u2014 Report di oggi',
@@ -1226,7 +1332,7 @@ function sendDailyReminders() {
   // (causa HTTP 404 15 dic 2026: POST sulla root del Worker).
   const relayEndpoint = /\/send\/?$/.test(relayUrl) ? relayUrl : relayUrl.replace(/\/+$/, '') + '/send';
   if (toNotify.length === 0) {
-    return { success: true, sent: 0, relayStatus: 200, skippedDisabled: skippedDisabled };
+    return { success: true, sent: 0, relayStatus: 200, skippedDisabled: skippedDisabled, skippedAlreadySent: skippedAlreadySent };
   }
   const resp = UrlFetchApp.fetch(relayEndpoint, {
     method: 'post',
@@ -1236,6 +1342,17 @@ function sendDailyReminders() {
     muteHttpExceptions: true
   });
   const relayText = resp.getContentText();
+  // Marcatore per utente+giorno solo per consegne riuscite (200/201):
+  // un fallimento puo' riprovare al minuto successivo nella finestra.
+  try {
+    let relay0 = {};
+    try { relay0 = JSON.parse(relayText); } catch (e) { /* sotto */ }
+    const okEndpoints = {};
+    (relay0.results || []).forEach(r => { if (r.status === 200 || r.status === 201) okEndpoints[String(r.endpoint)] = true; });
+    toNotify.forEach(n => { if (okEndpoints[String(n.endpoint)]) props.setProperty(sentKey(n), '1'); });
+    // Pulizia marcatori dei giorni passati.
+    props.getKeys().forEach(k => { if (k.indexOf('PUSH_SENT_') === 0 && k.indexOf('PUSH_SENT_' + todayStr + '_') !== 0) props.deleteProperty(k); });
+  } catch (e) { Logger.log('PUSH marcatore inviati fallito: ' + e); }
   Logger.log('PUSH relay ' + todayStr + ': HTTP ' + resp.getResponseCode() + ' ' + relayText);
   let relay = {};
   try { relay = JSON.parse(relayText); } catch (e) { /* log sopra */ }
@@ -1264,12 +1381,9 @@ function runDailyReminders(params) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
-    const today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-    if (props.getProperty('PUSH_LAST_RUN_DATE') === today && !params.force) {
-      return ContentService.createTextOutput(JSON.stringify({success:true, skipped:'already-run', date:today})).setMimeType(ContentService.MimeType.JSON);
-    }
-    const result = sendDailyReminders();
-    if (!result.skipped && (result.relayStatus === 200 || result.sent === 0)) props.setProperty('PUSH_LAST_RUN_DATE', today);
+    // Niente blocco globale giornaliero: ogni utente ha il suo orario,
+    // l'idempotenza e' per utente+giorno dentro sendDailyReminders.
+    const result = sendDailyReminders(params);
     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
   } finally { lock.releaseLock(); }
 }

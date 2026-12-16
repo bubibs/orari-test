@@ -173,17 +173,25 @@ async function sendWebPush(rem, env) {
 }
 
 export default {
+    // Cron ogni minuto (finestra diurna lun-ven, vedi wrangler.toml):
+    // ogni utente ha il suo orario promemoria (default 18:00), quindi
+    // qui non si decide nulla: si chiama il backend, che seleziona gli
+    // utenti in scadenza adesso (ora Europe/Rome), con idempotenza per
+    // utente+giorno. ATTENZIONE deploy: questo cron va live SOLO dopo
+    // il backend con selezione per orario; col backend vecchio
+    // (invio a tutti alla prima chiamata) partirebbe al primo minuto.
     async scheduled(event, env, ctx) {
-        const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(event.scheduledTime));
-        const hour = Number(parts.find(p => p.type === 'hour').value);
-        const minute = Number(parts.find(p => p.type === 'minute').value);
-        if (hour !== 18 || minute > 4) return;
         if (!env.APPS_SCRIPT_URL || !env.RELAY_SECRET) { console.error('scheduled: secret mancanti'); return; }
         const res = await fetch(env.APPS_SCRIPT_URL + '?action=runDailyReminders', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ secret: env.RELAY_SECRET }), redirect: 'follow'
         });
-        console.log('scheduled 18:00 Roma -> Apps Script HTTP', res.status, await res.text());
+        const text = await res.text();
+        // Log solo quando qualcuno e' stato avvisato o in errore:
+        // le chiamate "not-due" sono ~1000/giorno.
+        if (res.status !== 200 || !text.includes('"not-due"')) {
+            console.log('scheduled -> Apps Script HTTP', res.status, text);
+        }
     },
     async fetch(request, env) {
         const url = new URL(request.url);
