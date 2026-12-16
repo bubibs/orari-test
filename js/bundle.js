@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = 'b5fabed36fc0'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'e3b53e578bf4'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -5810,15 +5810,33 @@ class App {
             if (month === 1) { this.initNewYearGreeting(); return; } // prima apertura dal 1 gennaio (anche l'8), una volta l'anno
             if (month !== 12 || day < 1 || day > 25) return;
             if (document.getElementById('christmas-snow')) return;
-            // Cappellino di Babbo Natale SOLO il 25 dicembre, discreto
-            // sul titolo in testata.
+            // Slitta con le renne SOLO il 25 dicembre (scelta Fabio
+            // 16 dic 2026, al posto del cappellino): attraversa il
+            // cielo della testata con la luna, loop ~9s, senza
+            // bloccare tocchi. Reduced-motion: ferma/nascosta via CSS.
             if (day === 25) {
-                const logo = document.querySelector('.logo-area');
-                if (logo && !logo.querySelector('.christmas-hat')) {
-                    const hat = document.createElement('span');
-                    hat.className = 'christmas-hat';
-                    hat.setAttribute('aria-hidden', 'true');
-                    logo.appendChild(hat);
+                const headerEl = document.querySelector('.app-header');
+                if (headerEl && !headerEl.querySelector('.christmas-sleigh-wrap')) {
+                    const deer = (x) => '<g transform="translate(' + x + ',0)">'
+                        + '<ellipse cx="18" cy="26" rx="13" ry="7" fill="#020617"/>'
+                        + '<circle cx="32" cy="19" r="5" fill="#020617"/>'
+                        + '<path d="M34 15 L38 5 M38 5 L42 8 M38 5 L36 0 M31 14 L29 5 M29 5 L25 7" stroke="#020617" stroke-width="2" fill="none" stroke-linecap="round"/>'
+                        + '<path d="M10 31 L5 40 M14 32 L13 41 M24 32 L28 40 M27 31 L33 38" stroke="#020617" stroke-width="3" stroke-linecap="round"/>'
+                        + '<circle cx="36" cy="20" r="1.8" fill="#ff5252"/></g>';
+                    const wrap = document.createElement('div');
+                    wrap.className = 'christmas-sleigh-wrap';
+                    wrap.setAttribute('aria-hidden', 'true');
+                    wrap.innerHTML = '<span class="christmas-moon"></span>'
+                        + '<svg class="christmas-sleigh" viewBox="0 0 190 56">' + deer(118) + deer(78)
+                        + '<path d="M74 30 L58 34" stroke="#020617" stroke-width="2.5"/>'
+                        + '<path d="M8 30 Q10 44 30 44 L54 44 Q62 44 60 32 L56 24 L18 24 Q8 24 8 30Z" fill="#b91c1c"/>'
+                        + '<path d="M4 48 Q30 54 62 48" stroke="#f5c542" stroke-width="3" fill="none" stroke-linecap="round"/>'
+                        + '<circle cx="34" cy="16" r="7" fill="#fcd9b8"/>'
+                        + '<path d="M26 14 Q34 2 44 10 L40 16Z" fill="#d62828"/><circle cx="44" cy="10" r="3" fill="#fff"/>'
+                        + '<path d="M24 24 Q26 12 38 14 Q46 16 44 26Z" fill="#d62828"/>'
+                        + '<path d="M38 24 Q48 20 54 26" stroke="#d62828" stroke-width="5" fill="none" stroke-linecap="round"/>'
+                        + '<rect x="12" y="16" width="12" height="10" rx="2" fill="#f5c542"/></svg>';
+                    headerEl.appendChild(wrap);
                 }
             }
             const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

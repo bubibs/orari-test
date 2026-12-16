@@ -2120,21 +2120,32 @@ html, body {
     #christmas-snow { display: none; }
 }
 
-/* Cappellino Babbo Natale: solo 25 dicembre, sul titolo */
-.logo-area { position: relative; }
-.christmas-hat {
-    position: absolute; top: -12px; right: -20px;
-    width: 26px; height: 18px; pointer-events: none; z-index: 2;
-    background: #dc2626; border-radius: 26px 26px 4px 4px;
-    transform: rotate(18deg); transform-origin: bottom left;
+/* Slitta con le renne: solo 25 dicembre, attraversa la testata */
+.christmas-sleigh-wrap {
+    position: absolute; inset: 0; overflow: hidden;
+    pointer-events: none; z-index: 1;
 }
-.christmas-hat::before {
-    content: ''; position: absolute; left: -3px; right: -3px; bottom: -4px;
-    height: 7px; background: #fff; border-radius: 6px;
+.christmas-moon {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 6px); right: 18px;
+    width: 30px; height: 30px; border-radius: 50%;
+    background: #fef9c3; box-shadow: 0 0 18px #fde68a; opacity: 0.9;
 }
-.christmas-hat::after {
-    content: ''; position: absolute; top: -6px; right: -5px;
-    width: 10px; height: 10px; background: #fff; border-radius: 50%;
+.christmas-sleigh {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); left: -180px;
+    width: 150px; height: auto;
+    filter: drop-shadow(0 3px 4px rgba(0,0,0,0.5));
+    animation: christmasSleighFly 9s linear infinite;
+    will-change: transform;
+}
+@keyframes christmasSleighFly {
+    0% { transform: translate3d(0, 0, 0); }
+    25% { transform: translate3d(42vw, -6px, 0); }
+    50% { transform: translate3d(84vw, 0, 0); }
+    75% { transform: translate3d(126vw, -6px, 0); }
+    100% { transform: translate3d(168vw, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .christmas-sleigh { animation: none; display: none; }
 }
 /* Augurio Capodanno 1 gennaio */
 #newyear-greeting {
