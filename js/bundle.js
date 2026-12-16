@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = 'e3b53e578bf4'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'bf2c3e986f90'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -5755,7 +5755,7 @@ class App {
     // Niente tocchi bloccati (pointer-events none), sotto l'interfaccia,
     // titolo/tricolore invariati, pausa a scheda nascosta e niente
     // movimento con prefers-reduced-motion.
-    // Augurio di Capodanno: overlay discreto + coriandoli brevi alla
+    // Augurio di Capodanno: overlay discreto + fuochi d'artificio alla
     // prima apertura dal 1 gennaio in poi (anche l'8 gennaio),
     // una volta l'anno per utente/dispositivo,
     // si chiude col pulsante o da solo dopo 10 secondi. Niente push
@@ -5777,25 +5777,50 @@ class App {
                 + '<h2>Buon ' + year + '!</h2><p>Auguri di buon anno da Orari TS.</p>'
                 + '<button type="button" class="btn btn-primary">Grazie!</button></div>';
             document.body.appendChild(overlay);
-            const close = () => { overlay.remove(); const c = document.getElementById('newyear-confetti'); if (c) c.remove(); };
+            // Fuochi d'artificio canvas dietro la card (scelta Fabio
+            // 16 dic 2026): scoppi multipli finche' l'augurio e'
+            // aperto (~10s o chiusura), pointer-events none,
+            // niente fuochi con prefers-reduced-motion.
+            let fwStop = null;
+            const close = () => { if (fwStop) fwStop(); overlay.remove(); };
             overlay.querySelector('button').addEventListener('click', close);
             setTimeout(close, 10000);
             if (!reduced) {
-                const confetti = document.createElement('div');
-                confetti.id = 'newyear-confetti';
-                confetti.setAttribute('aria-hidden', 'true');
+                const canvas = document.createElement('canvas');
+                canvas.id = 'newyear-fireworks';
+                canvas.setAttribute('aria-hidden', 'true');
+                overlay.insertBefore(canvas, overlay.firstChild);
+                const ctx = canvas.getContext('2d');
                 const colors = ['#f87171', '#fbbf24', '#34d399', '#60a5fa', '#f472b6', '#ffd700'];
-                for (let i = 0; i < 40; i++) {
-                    const piece = document.createElement('span');
-                    piece.style.left = (Math.random() * 100) + '%';
-                    piece.style.background = colors[i % colors.length];
-                    piece.style.animationDuration = (2.6 + Math.random() * 1.8) + 's';
-                    piece.style.animationDelay = (Math.random() * 0.8) + 's';
-                    piece.style.setProperty('--drift', ((Math.random() * 80) - 40) + 'px');
-                    confetti.appendChild(piece);
-                }
-                document.body.appendChild(confetti);
-                setTimeout(() => confetti.remove(), 6000);
+                let parts = [], raf = 0, timer = 0, stopped = false;
+                canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+                const burst = () => {
+                    const x = 40 + Math.random() * Math.max(canvas.width - 80, 40);
+                    const y = 60 + Math.random() * Math.max(canvas.height * 0.45, 60);
+                    const c = colors[Math.floor(Math.random() * colors.length)];
+                    for (let i = 0; i < 44; i++) {
+                        const a = Math.random() * Math.PI * 2;
+                        const v = 0.7 + Math.random() * 2.6;
+                        parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, c });
+                    }
+                };
+                burst(); burst();
+                timer = setInterval(burst, 850);
+                const loop = () => {
+                    if (stopped) return;
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    parts = parts.filter(pt => pt.life > 0);
+                    for (const pt of parts) {
+                        pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.025; pt.life -= 0.011;
+                        ctx.globalAlpha = Math.max(pt.life, 0);
+                        ctx.fillStyle = pt.c;
+                        ctx.beginPath(); ctx.arc(pt.x, pt.y, 2.1, 0, 7); ctx.fill();
+                    }
+                    ctx.globalAlpha = 1;
+                    raf = requestAnimationFrame(loop);
+                };
+                loop();
+                fwStop = () => { stopped = true; clearInterval(timer); cancelAnimationFrame(raf); };
             }
         } catch (e) { /* augurio facoltativo */ }
     }
