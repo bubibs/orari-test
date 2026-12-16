@@ -108,6 +108,39 @@ const PushReminder = {
         } catch (e) { /* storage non disponibile: il promemoria puo' ripetersi */ }
     },
 
+    // Marcatore CONDIVISO con il service worker (Cache API, stessa
+    // origine): il service worker non puo' leggere localStorage, quindi
+    // senza questo la push delle 18:00 ad app chiusa e il promemoria
+    // locale all'apertura dell'app (18:05) partivano entrambi (bug
+    // 16 dic 2026). Chi mostra per primo la notifica del giorno scrive
+    // il marcatore; chi arriva dopo lo trova e tace, in entrambi gli
+    // ordini (push poi apertura, o apertura poi push in ritardo).
+    // Se la push non arriva affatto, nessun marcatore: il promemoria
+    // locale resta il ripiego, come prima.
+    SHOWN_CACHE: 'orari-reminder-shown',
+
+    _shownCacheUrl(dateStr) {
+        return new URL(`reminder-shown/${dateStr || this.todayStr()}`, window.location.href).href;
+    },
+
+    async _cacheWasShown(dateStr) {
+        try {
+            if (typeof caches === 'undefined') return false;
+            const cache = await caches.open(this.SHOWN_CACHE);
+            return !!(await cache.match(this._shownCacheUrl(dateStr)));
+        } catch (e) {
+            return false;
+        }
+    },
+
+    async _cacheMarkShown(dateStr) {
+        try {
+            if (typeof caches === 'undefined') return;
+            const cache = await caches.open(this.SHOWN_CACHE);
+            await cache.put(this._shownCacheUrl(dateStr), new Response('1'));
+        } catch (e) { /* best-effort: resta il marcatore localStorage */ }
+    },
+
     // --- Supporto e permesso ---
     isSupported() {
         return (typeof window !== 'undefined')
@@ -307,10 +340,23 @@ const PushReminder = {
         // da compilare la notifica partiva subito (bug 14 dic 2026).
         if (date.getHours() < this.REMINDER_HOUR) return 'too-early';
         if (this.hasReportForDate(dateStr)) return 'done';
-        if (this.wasShownToday(dateStr)) return 'already';
+        if (this.wasShownToday(dateStr)) {
+            // Allinea anche il marcatore condiviso, cosi' una push in
+            // ritardo dello stesso giorno non duplica.
+            await this._cacheMarkShown(dateStr);
+            return 'already';
+        }
+        // La push delle 18:00 e' gia' arrivata ad app chiusa? Il
+        // service worker ha scritto il marcatore condiviso: niente
+        // seconda notifica all'apertura.
+        if (await this._cacheWasShown(dateStr)) {
+            this.markShownToday(dateStr);
+            return 'already';
+        }
         const shown = await this.showNotification(dateStr);
         if (shown) {
             this.markShownToday(dateStr);
+            await this._cacheMarkShown(dateStr);
             return 'sent';
         }
         return 'failed';

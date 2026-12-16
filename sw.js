@@ -13,6 +13,47 @@
 const NOTIFICATION_TAG = 'orari-report-reminder';
 const DEFAULT_ICON = 'img/TS.png';
 
+// Marcatore CONDIVISO con la pagina (Cache API, stessa origine): il
+// service worker non puo' leggere localStorage. Chi mostra per primo la
+// notifica del giorno (push 18:00 ad app chiusa, o promemoria locale
+// all'apertura) scrive il marcatore; chi arriva dopo tace. Senza questo,
+// il 16 dic 2026 Fabio ha ricevuto la push alle 18:00 e una seconda
+// notifica alle 18:05 aprendo l'app.
+const SHOWN_CACHE = 'orari-reminder-shown';
+
+function shownCacheUrl(date) {
+    return new URL(`reminder-shown/${date}`, self.registration.scope).href;
+}
+
+async function alreadyShown(date) {
+    try {
+        const cache = await caches.open(SHOWN_CACHE);
+        return !!(await cache.match(shownCacheUrl(date)));
+    } catch (e) {
+        return false;
+    }
+}
+
+async function markShown(date) {
+    try {
+        const cache = await caches.open(SHOWN_CACHE);
+        await cache.put(shownCacheUrl(date), new Response('1'));
+    } catch (e) { /* best-effort */ }
+}
+
+async function showReminderOnce(p) {
+    if (await alreadyShown(p.date)) return;
+    await self.registration.showNotification(p.title, {
+        body: p.body,
+        icon: DEFAULT_ICON,
+        badge: DEFAULT_ICON,
+        tag: NOTIFICATION_TAG,
+        renotify: false,
+        data: { date: p.date, url: p.url }
+    });
+    await markShown(p.date);
+}
+
 function notificationPayload(data) {
     const d = (data && typeof data === 'object') ? data : {};
     const date = d.date || new Date().toISOString().slice(0, 10);
@@ -35,16 +76,7 @@ self.addEventListener('push', (event) => {
         try { data = { body: event.data.text() }; } catch (e2) { /* ignora */ }
     }
     const p = notificationPayload(data);
-    event.waitUntil(
-        self.registration.showNotification(p.title, {
-            body: p.body,
-            icon: DEFAULT_ICON,
-            badge: DEFAULT_ICON,
-            tag: NOTIFICATION_TAG,
-            renotify: false,
-            data: { date: p.date, url: p.url }
-        })
-    );
+    event.waitUntil(showReminderOnce(p));
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -71,14 +103,5 @@ self.addEventListener('message', (event) => {
     const data = event.data || {};
     if (data.type !== 'orari-show-notification') return;
     const p = notificationPayload(data);
-    event.waitUntil(
-        self.registration.showNotification(p.title, {
-            body: p.body,
-            icon: DEFAULT_ICON,
-            badge: DEFAULT_ICON,
-            tag: NOTIFICATION_TAG,
-            renotify: false,
-            data: { date: p.date, url: p.url }
-        })
-    );
+    event.waitUntil(showReminderOnce(p));
 });
