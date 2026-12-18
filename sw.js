@@ -10,7 +10,10 @@
 //   compilazione del report del giorno indicato.
 // - 'message' { type: 'orari-show-notification', ... }: la pagina aperta
 //   puo' chiedere al service worker di mostrare il promemoria locale.
-const NOTIFICATION_TAG = 'orari-report-reminder';
+// Tag CON DATA: se la notifica di un giorno precedente e' ancora nel
+// Centro Notifiche, quella di oggi non la sostituisce in silenzio
+// (18 dic 2026: tag uguale + renotify false = nessun banner/suono).
+function notificationTag(date) { return `orari-report-reminder-${date}`; }
 const DEFAULT_ICON = 'img/TS.png';
 
 // Marcatore CONDIVISO con la pagina (Cache API, stessa origine): il
@@ -47,8 +50,8 @@ async function showReminderOnce(p) {
         body: p.body,
         icon: DEFAULT_ICON,
         badge: DEFAULT_ICON,
-        tag: NOTIFICATION_TAG,
-        renotify: false,
+        tag: notificationTag(p.date),
+        renotify: true,
         data: { date: p.date, url: p.url }
     });
     await markShown(p.date);

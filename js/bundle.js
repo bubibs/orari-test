@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = 'bf2c3e986f90'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = '20f03f1514c5'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -4993,8 +4993,10 @@ const PushReminder = {
             body,
             icon: 'img/TS.png',
             badge: 'img/TS.png',
-            tag: 'orari-report-reminder',
-            renotify: false,
+            // Tag con data + renotify: mai sostituzione silenziosa
+            // della notifica di un giorno precedente (18 dic 2026).
+            tag: `orari-report-reminder-${d}`,
+            renotify: true,
             data: { date: d, url }
         };
         try {

@@ -318,8 +318,10 @@ const PushReminder = {
             body,
             icon: 'img/TS.png',
             badge: 'img/TS.png',
-            tag: 'orari-report-reminder',
-            renotify: false,
+            // Tag con data + renotify: mai sostituzione silenziosa
+            // della notifica di un giorno precedente (18 dic 2026).
+            tag: `orari-report-reminder-${d}`,
+            renotify: true,
             data: { date: d, url }
         };
         try {

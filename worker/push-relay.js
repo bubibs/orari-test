@@ -187,10 +187,23 @@ export default {
             body: JSON.stringify({ secret: env.RELAY_SECRET }), redirect: 'follow'
         });
         const text = await res.text();
-        // Log solo quando qualcuno e' stato avvisato o in errore:
-        // le chiamate "not-due" sono ~1000/giorno.
+        // Log persistenti (observability): esito strutturato senza
+        // segreti ne' endpoint. Le chiamate "not-due" sono ~1000/giorno:
+        // si logga solo quando qualcuno era in scadenza o in errore,
+        // cosi' alla verifica naturale resta la prova di cosa e' partito.
         if (res.status !== 200 || !text.includes('"not-due"')) {
-            console.log('scheduled -> Apps Script HTTP', res.status, text);
+            let outcome = {};
+            try {
+                const j = JSON.parse(text);
+                outcome = {
+                    success: j.success, reason: j.reason, sent: j.sent,
+                    gone: j.gone, failed: j.failed,
+                    skippedAlreadySent: j.skippedAlreadySent,
+                    skippedCompiled: j.skippedCompiled, due: j.due,
+                    error: j.error ? String(j.error).slice(0, 200) : undefined
+                };
+            } catch (e) { outcome = { unparsed: text.slice(0, 200) }; }
+            console.log('scheduled outcome', JSON.stringify({ http: res.status, ...outcome }));
         }
     },
     async fetch(request, env) {
@@ -232,6 +245,12 @@ export default {
                 results.push({ endpoint: rem.endpoint || '', status: 'error', error: String(e && e.message || e) });
             }
         }
+        // Esito invio nei log persistenti: solo conteggi e status,
+        // mai endpoint, chiavi o segreti.
+        console.log('send outcome', JSON.stringify({
+            reminders: reminders.length, sent, gone, failed,
+            statuses: results.map(r => r.status)
+        }));
         return Response.json({ sent, gone, failed, results });
     }
 };

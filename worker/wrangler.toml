@@ -19,3 +19,10 @@ compatibility_date = "2026-12-10"
 # 06:00-23:59 (estate): copre gli orari promemoria 06:00-22:59.
 # Deploy SOLO dopo il backend con selezione per orario utente.
 crons = ["*/1 4-21 * * 1-5"]
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
