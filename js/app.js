@@ -1606,15 +1606,15 @@ class App {
         const container = document.getElementById('cloud-status');
         const icon = document.getElementById('cloud-icon');
 
+        // Icona SVG inline (23/12/2026: glifo Phosphor invisibile a
+        // sync riuscita): lo stato e' solo il colore del contenitore.
         if (forceState === 'syncing') {
             container.className = 'cloud-indicator syncing';
-            icon.className = 'ph ph-arrows-clockwise ph-spin';
             return;
         }
 
         API.checkHealth().then(online => {
             container.className = `cloud-indicator ${online ? 'synced' : 'error'}`;
-            icon.className = online ? 'ph ph-cloud-check' : 'ph ph-cloud-slash';
         });
     }
 

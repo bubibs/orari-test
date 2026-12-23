@@ -165,7 +165,8 @@ async function sendWebPush(rem, env) {
         headers: {
             'Content-Encoding': 'aes128gcm',
             'Authorization': `vapid t=${jwt},k=${env.VAPID_PUBLIC_KEY}`,
-            'TTL': '3600'
+            'TTL': '3600',
+            'Urgency': 'high'
         },
         body: enc.body
     });
@@ -211,10 +212,42 @@ export default {
         if (request.method === 'GET' && url.pathname === '/') {
             return new Response('orari-ts push relay ok', { status: 200 });
         }
+        if (request.method === 'GET' && url.pathname === '/last-send') {
+            // Ultimo esito /send con promemoria: solo ora, conteggi,
+            // status del push service e hostname. Niente endpoint,
+            // chiavi o segreti, quindi leggibile senza auth (il secret
+            // del relay non e' recuperabile da wrangler).
+            const cached = await caches.default.match('https://orari-ts-push.invalid/last-send');
+            if (!cached) return Response.json({ error: 'nessun invio registrato' }, { status: 404 });
+            return cached;
+        }
         if (request.method !== 'POST' || url.pathname !== '/send') {
             return new Response('Not found', { status: 404 });
         }
-        if (!env.RELAY_SECRET || request.headers.get('Authorization') !== `Bearer ${env.RELAY_SECRET}`) {
+        // Auth: Bearer (repo backend) oppure x-push-secret (backend live
+        // v13, divergente dal repo dal fix manuale 17/12/2026: mandava
+        // x-push-secret e riceveva 401 ogni minuto, sent:0). Stesso
+        // secret, confronto a tempo costante su digest SHA-256.
+        const presented = request.headers.get('Authorization') === `Bearer ${env.RELAY_SECRET || ''}`
+            ? env.RELAY_SECRET
+            : (request.headers.get('x-push-secret') || '');
+        let authOk = false;
+        if (env.RELAY_SECRET && presented) {
+            const enc = new TextEncoder();
+            const [a, b] = await Promise.all([
+                crypto.subtle.digest('SHA-256', enc.encode(presented)),
+                crypto.subtle.digest('SHA-256', enc.encode(env.RELAY_SECRET))
+            ]);
+            const av = new Uint8Array(a), bv = new Uint8Array(b);
+            let diff = 0;
+            for (let i = 0; i < av.length; i++) diff |= av[i] ^ bv[i];
+            authOk = diff === 0;
+        }
+        if (!authOk) {
+            console.log('send auth rejected', JSON.stringify({
+                hasBearer: !!request.headers.get('Authorization'),
+                hasXPushSecret: !!request.headers.get('x-push-secret')
+            }));
             return new Response('Unauthorized', { status: 401 });
         }
         if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) {
@@ -246,11 +279,24 @@ export default {
             }
         }
         // Esito invio nei log persistenti: solo conteggi e status,
-        // mai endpoint, chiavi o segreti.
-        console.log('send outcome', JSON.stringify({
+        // mai endpoint, chiavi o segreti. In piu' l'ultimo esito con
+        // almeno un promemoria va in Cache API (GET /last-send con la
+        // stessa auth): i log storici CF non sono leggibili da qui
+        // (telemetry 403) e il tail ha perso l'evento /send reale il
+        // 23/12/2026, quindi lo status Apple deve restare recuperabile.
+        const outcome = {
+            at: new Date().toISOString(),
             reminders: reminders.length, sent, gone, failed,
-            statuses: results.map(r => r.status)
-        }));
+            statuses: results.map(r => r.status),
+            hosts: reminders.map(r => { try { return new URL(r.endpoint).hostname; } catch (e) { return ''; } })
+        };
+        console.log('send outcome', JSON.stringify(outcome));
+        if (reminders.length > 0) {
+            try {
+                await caches.default.put('https://orari-ts-push.invalid/last-send',
+                    new Response(JSON.stringify(outcome), { headers: { 'Content-Type': 'application/json' } }));
+            } catch (e) { /* best-effort */ }
+        }
         return Response.json({ sent, gone, failed, results });
     }
 };

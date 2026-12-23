@@ -44,8 +44,15 @@ async function markShown(date) {
     } catch (e) { /* best-effort */ }
 }
 
-async function showReminderOnce(p) {
-    if (await alreadyShown(p.date)) return;
+async function showReminderOnce(p, force) {
+    // La push del server mostra SEMPRE: se il promemoria locale era
+    // gia' uscito aprendo l'app dopo le 18:00, il marcatore condiviso
+    // sopprimeva la push in silenzio (test 23/12/2026 18:35 e 18:47:
+    // sent:1 ma nessuna notifica ad app chiusa). Il tag con data
+    // deduplica nel Centro Notifiche (stessa notifica, renotify).
+    // Il marcatore resta per il percorso locale: se la push e' gia'
+    // arrivata, aprendo l'app non esce la seconda.
+    if (!force && await alreadyShown(p.date)) return;
     await self.registration.showNotification(p.title, {
         body: p.body,
         icon: DEFAULT_ICON,
@@ -56,6 +63,11 @@ async function showReminderOnce(p) {
     });
     await markShown(p.date);
 }
+
+// Nuova versione del service worker attiva subito, senza aspettare
+// la chiusura di tutte le finestre (banner oro non sempre visto).
+self.addEventListener('install', (event) => { event.waitUntil(self.skipWaiting()); });
+self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
 
 function notificationPayload(data) {
     const d = (data && typeof data === 'object') ? data : {};
@@ -79,7 +91,7 @@ self.addEventListener('push', (event) => {
         try { data = { body: event.data.text() }; } catch (e2) { /* ignora */ }
     }
     const p = notificationPayload(data);
-    event.waitUntil(showReminderOnce(p));
+    event.waitUntil(showReminderOnce(p, true));
 });
 
 self.addEventListener('notificationclick', (event) => {

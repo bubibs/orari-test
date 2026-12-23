@@ -33,7 +33,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
 
     <!-- Styles -->
-    <link rel="stylesheet" href="css/style.css?v=a5cd00808968">
+    <link rel="stylesheet" href="css/style.css?v=526973aa4301">
     <!-- Google Identity Services (GIS) -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -60,8 +60,15 @@
                     </div>
 
                     <div id="cloud-status" class="cloud-indicator" title="Sync Status" onclick="app.sync()"
-                        style="cursor: pointer;">
-                        <i id="cloud-icon" class="ph ph-cloud-check"></i>
+                        style="cursor: pointer; display:flex; align-items:center;">
+                        <!-- SVG inline, non glifo Phosphor: il 23/12/2026
+                             l'icona font non si vedeva pur con sync ok. -->
+                        <svg id="cloud-icon" width="24" height="24" viewBox="0 0 256 256" fill="none"
+                            stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"
+                            aria-label="Stato sincronizzazione cloud">
+                            <path d="M222.46,168.49a55.79,55.79,0,0,0-12-109.17A72,72,0,0,0,72.68,84.51,56,56,0,0,0,64,194.85a54,54,0,0,0,8.62.69H188a56,56,0,0,0,34.46-27.05Z"/>
+                            <polyline points="104 152 128 176 176 120"/>
+                        </svg>
                     </div>
 
                     <!-- User Profile & Session Pill -->
@@ -96,7 +103,7 @@
 
     <!-- Scripts -->
     <!-- Bundle (includes Auth, API, Store, and App) -->
-    <script src="js/bundle.js?v=a5cd00808968"></script>
+    <script src="js/bundle.js?v=526973aa4301"></script>
 </body>
 
 </html>
