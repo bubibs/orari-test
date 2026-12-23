@@ -75,9 +75,12 @@ bundleContent += `
 const cssPath = path.join(__dirname, 'css', 'style.css');
 let cssContent = '';
 try { cssContent = fs.readFileSync(cssPath, 'utf8'); } catch (e) { console.error('Errore leggendo css/style.css:', e.message); }
+let swContent = '';
+try { swContent = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8'); } catch (e) { /* ignora */ }
 const versionHash = crypto.createHash('sha256')
     .update(bundleContent, 'utf8')
     .update(cssContent, 'utf8')
+    .update(swContent.replace(/const SW_VERSION = '[^']*';/, ''), 'utf8')
     .digest('hex')
     .slice(0, 12);
 

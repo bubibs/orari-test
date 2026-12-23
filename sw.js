@@ -58,19 +58,25 @@ async function showReminderOnce(p, force) {
     // Il marcatore resta per il percorso locale: se la push e' gia'
     // arrivata, aprendo l'app non esce la seconda.
     if (!force && await alreadyShown(p.date)) return;
-    await self.registration.showNotification(p.title, {
-        body: p.body,
-        icon: DEFAULT_ICON,
-        badge: DEFAULT_ICON,
-        tag: notificationTag(p.date),
-        renotify: true,
-        data: { date: p.date, url: p.url }
-    });
+    try {
+        await self.registration.showNotification(p.title, {
+            body: p.body,
+            icon: DEFAULT_ICON,
+            badge: DEFAULT_ICON,
+            tag: notificationTag(p.date),
+            renotify: true,
+            data: { date: p.date, url: p.url }
+        });
+    } catch (e) {
+        // Ripiego minimale: se icona/badge/renotify fanno rifiutare la
+        // notifica (iOS), mostra comunque titolo+testo.
+        await self.registration.showNotification(p.title, { body: p.body, tag: notificationTag(p.date) });
+    }
     await markShown(p.date);
 }
 
 // Versione di questo SW, stampata da build-bundle.js a ogni publish.
-const SW_VERSION = 'fe6c53c63eca';
+const SW_VERSION = 'd3c158baaf6b';
 const SHELL_CACHE = 'orari-shell-' + SW_VERSION;
 const SHELL_FILES = [
     './',
@@ -152,7 +158,21 @@ self.addEventListener('push', (event) => {
         try { data = { body: event.data.text() }; } catch (e2) { /* ignora */ }
     }
     const p = notificationPayload(data);
-    event.waitUntil(showReminderOnce(p, true));
+    event.waitUntil((async () => {
+        // Ricevuta diagnostica (23/12/2026: Apple 201 ma nessuna
+        // notifica visibile): distingue push mai arrivata al SW da
+        // showNotification rifiutata da notifica mostrata ma silenziata
+        // da iOS. Solo esito/versione/data, nessun dato personale.
+        let result = 'shown', error = '';
+        try { await showReminderOnce(p, true); }
+        catch (e) { result = 'error'; error = String(e && e.message || e).slice(0, 200); }
+        try {
+            await fetch('https://orari-ts-push.bubibs.workers.dev/push-receipt', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ result, error, date: p.date, swVersion: SW_VERSION })
+            });
+        } catch (e) { /* best-effort */ }
+    })());
 });
 
 self.addEventListener('notificationclick', (event) => {

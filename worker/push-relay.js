@@ -217,9 +217,30 @@ export default {
             // status del push service e hostname. Niente endpoint,
             // chiavi o segreti, quindi leggibile senza auth (il secret
             // del relay non e' recuperabile da wrangler).
-            const cached = await caches.default.match('https://orari-ts-push.invalid/last-send');
-            if (!cached) return Response.json({ error: 'nessun invio registrato' }, { status: 404 });
-            return cached;
+            const stored = env.PUSH_OUTCOME ? await env.PUSH_OUTCOME.get('last-send') : null;
+            if (!stored) return Response.json({ error: 'nessun invio registrato' }, { status: 404 });
+            return new Response(stored, { headers: { 'Content-Type': 'application/json' } });
+        }
+        if (request.method === 'GET' && url.pathname === '/last-receipt') {
+            const stored = env.PUSH_OUTCOME ? await env.PUSH_OUTCOME.get('last-receipt') : null;
+            if (!stored) return Response.json({ error: 'nessuna ricevuta registrata' }, { status: 404 });
+            return new Response(stored, { headers: { 'Content-Type': 'application/json' } });
+        }
+        if (request.method === 'POST' && url.pathname === '/push-receipt') {
+            // Ricevuta dal service worker dopo una push: solo esito,
+            // versione SW e data. Nessun endpoint/segreto/dato personale.
+            let b = {};
+            try { b = await request.json(); } catch (e) { /* ignora */ }
+            const receipt = {
+                at: new Date().toISOString(),
+                result: String(b.result || '').slice(0, 20),
+                error: String(b.error || '').slice(0, 200),
+                date: String(b.date || '').slice(0, 10),
+                swVersion: String(b.swVersion || '').slice(0, 20)
+            };
+            console.log('push receipt', JSON.stringify(receipt));
+            try { if (env.PUSH_OUTCOME) await env.PUSH_OUTCOME.put('last-receipt', JSON.stringify(receipt)); } catch (e) { /* best-effort */ }
+            return Response.json({ ok: true });
         }
         if (request.method !== 'POST' || url.pathname !== '/send') {
             return new Response('Not found', { status: 404 });
@@ -280,7 +301,7 @@ export default {
         }
         // Esito invio nei log persistenti: solo conteggi e status,
         // mai endpoint, chiavi o segreti. In piu' l'ultimo esito con
-        // almeno un promemoria va in Cache API (GET /last-send con la
+        // almeno un promemoria va in KV (GET /last-send,
         // stessa auth): i log storici CF non sono leggibili da qui
         // (telemetry 403) e il tail ha perso l'evento /send reale il
         // 23/12/2026, quindi lo status Apple deve restare recuperabile.
@@ -293,8 +314,9 @@ export default {
         console.log('send outcome', JSON.stringify(outcome));
         if (reminders.length > 0) {
             try {
-                await caches.default.put('https://orari-ts-push.invalid/last-send',
-                    new Response(JSON.stringify(outcome), { headers: { 'Content-Type': 'application/json' } }));
+                // KV, non Cache API: la cache e' per-colo e il 23/12
+                // l'outcome scritto ad ATL non si leggeva da qui.
+                if (env.PUSH_OUTCOME) await env.PUSH_OUTCOME.put('last-send', JSON.stringify(outcome));
             } catch (e) { /* best-effort */ }
         }
         return Response.json({ sent, gone, failed, results });
