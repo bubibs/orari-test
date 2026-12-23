@@ -6,7 +6,8 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '526973aa4301'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'fe6c53c63eca'; // iniettata dalla build (vedi version.json)
+    window.ORARI_VERSION_LABEL = '2026.12.23.1'; // codice visibile in home
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -5144,6 +5145,7 @@ const UpdateCheck = {
     // Versione in esecuzione (iniettata dalla build; '' se bundle vecchio
     // o ambiente di test: in quel caso non si mostra mai il banner).
     _version: (typeof window !== 'undefined' && window.ORARI_APP_VERSION) || '',
+    _label: (typeof window !== 'undefined' && window.ORARI_VERSION_LABEL) || '',
     _dismissedVersion: null,
     _bannerEl: null,
     _lastCheck: 0,
@@ -5165,6 +5167,8 @@ const UpdateCheck = {
 
     async init() {
         try { this._dismissedVersion = localStorage.getItem(this.DISMISS_KEY) || null; } catch (e) { this._dismissedVersion = null; }
+        this._showVersionLabel();
+        this._watchServiceWorker();
         await this.checkNow();
         try {
             // Ricontrollo poco dopo l'avvio: se al primo giro la rete o la
@@ -5194,13 +5198,13 @@ const UpdateCheck = {
             return false; // offline o errore: silenzioso, riprova al prossimo giro
         }
         if (this.shouldShowUpdate(this._version, online, this._dismissedVersion)) {
-            this._showBanner(online);
+            this._showBanner(online, (data && data.label) ? String(data.label) : '');
             return true;
         }
         return false;
     },
 
-    _showBanner(version) {
+    _showBanner(version, label) {
         try {
             if (this._bannerEl) return; // gia' visibile
             const el = document.createElement('div');
@@ -5208,7 +5212,9 @@ const UpdateCheck = {
             el.setAttribute('role', 'status');
             const text = document.createElement('span');
             text.className = 'update-banner-text';
-            text.textContent = 'È disponibile un aggiornamento — tocca per ricaricare';
+            text.textContent = label
+                ? ('Aggiornamento Versione ' + label + ' — tocca per aggiornare')
+                : 'È disponibile un aggiornamento — tocca per aggiornare';
             const close = document.createElement('button');
             close.type = 'button';
             close.className = 'update-banner-dismiss';
@@ -5220,10 +5226,56 @@ const UpdateCheck = {
             });
             el.appendChild(text);
             el.appendChild(close);
-            el.addEventListener('click', () => { this._reloadWithVersion(version); });
+            el.addEventListener('click', () => { this._applyUpdate(version); });
             document.body.appendChild(el);
             this._bannerEl = el;
         } catch (e) { /* DOM non disponibile: ignora */ }
+    },
+
+    _showVersionLabel() {
+        try {
+            const el = document.getElementById('app-version');
+            if (el && this._label) el.textContent = 'Versione ' + this._label;
+        } catch (e) { /* ignora */ }
+    },
+
+    // Se un nuovo service worker e' in attesa, c'e' un aggiornamento:
+    // mostra il banner anche se version.json non e' ancora propagato.
+    async _watchServiceWorker() {
+        try {
+            if (!('serviceWorker' in navigator)) return;
+            const reg = await navigator.serviceWorker.register('sw.js');
+            const checkWaiting = () => {
+                if (reg.waiting && navigator.serviceWorker.controller) this.checkNow();
+            };
+            reg.addEventListener('updatefound', () => {
+                const nw = reg.installing;
+                if (nw) nw.addEventListener('statechange', checkWaiting);
+            });
+            checkWaiting();
+            reg.update().catch(() => {});
+        } catch (e) { /* ignora */ }
+    },
+
+    // Tocco sul banner: attiva il service worker in attesa (se c'e')
+    // e ricarica SOLO dopo il cambio di controllo; altrimenti ricarica
+    // con ?v= per saltare la cache dell'app shell. Mai auto-reload.
+    async _applyUpdate(version) {
+        try {
+            if ('serviceWorker' in navigator) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                if (reg && reg.waiting) {
+                    let reloaded = false;
+                    navigator.serviceWorker.addEventListener('controllerchange', () => {
+                        if (!reloaded) { reloaded = true; this._reloadWithVersion(version); }
+                    });
+                    reg.waiting.postMessage({ type: 'orari-skip-waiting' });
+                    setTimeout(() => { if (!reloaded) { reloaded = true; this._reloadWithVersion(version); } }, 3000);
+                    return;
+                }
+            }
+        } catch (e) { /* ricarica semplice sotto */ }
+        this._reloadWithVersion(version);
     },
 
     _dismiss(version) {

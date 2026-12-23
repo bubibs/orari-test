@@ -81,9 +81,23 @@ const versionHash = crypto.createHash('sha256')
     .digest('hex')
     .slice(0, 12);
 
+// Codice versione umano incrementale (richiesta Fabio 23/12/2026):
+// AAAA.MM.GG.N, N riparte da 1 ogni giorno e sale a ogni build/publish.
+// La fonte e' il campo label di version.json: NON modificarlo a mano,
+// ci pensa questa build. Vedi VERSIONE.md.
+let versionLabel = '';
+try {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date()).replace(/-/g, '.');
+    let prev = '';
+    try { prev = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')).label || ''; } catch (e) { /* prima volta */ }
+    const m = /^(\d{4}\.\d{2}\.\d{2})\.(\d+)$/.exec(prev);
+    versionLabel = (m && m[1] === today) ? today + '.' + (parseInt(m[2], 10) + 1) : today + '.1';
+} catch (e) { versionLabel = versionHash; }
+
 bundleContent = bundleContent.replace(
     "    'use strict';",
-    "    'use strict';\n    window.ORARI_APP_VERSION = '" + versionHash + "'; // iniettata dalla build (vedi version.json)"
+    "    'use strict';\n    window.ORARI_APP_VERSION = '" + versionHash + "'; // iniettata dalla build (vedi version.json)" +
+    "\n    window.ORARI_VERSION_LABEL = '" + versionLabel + "'; // codice visibile in home"
 );
 
 fs.writeFileSync(bundlePath, bundleContent);
@@ -94,9 +108,26 @@ console.log('Versione (hash contenuto):', versionHash);
 // version.json: marcatore letto dall'app con cache: no-store.
 fs.writeFileSync(
     path.join(__dirname, 'version.json'),
-    JSON.stringify({ version: versionHash, builtAt: new Date().toISOString() }, null, 2) + '\n'
+    JSON.stringify({ version: versionHash, label: versionLabel, builtAt: new Date().toISOString() }, null, 2) + '\n'
 );
-console.log('version.json scritto.');
+console.log('version.json scritto. Codice versione:', versionLabel);
+
+// sw.js: stampa la versione nella costante SW_VERSION (cache shell).
+try {
+    const swPath = path.join(__dirname, 'sw.js');
+    let sw = fs.readFileSync(swPath, 'utf8');
+    sw = sw.replace(/const SW_VERSION = '[^']*';/, "const SW_VERSION = '" + versionHash + "';");
+    fs.writeFileSync(swPath, sw);
+    console.log('sw.js stampato con versione', versionHash);
+} catch (e) { console.error('Errore stampando sw.js:', e.message); }
+
+// Footer statico in index.html: codice visibile anche prima del JS.
+try {
+    const idxPath = path.join(__dirname, 'index.html');
+    let idx = fs.readFileSync(idxPath, 'utf8');
+    idx = idx.replace(/(<div class="app-version" id="app-version">)[^<]*(<\/div>)/, '$1Versione ' + versionLabel + '$2');
+    fs.writeFileSync(idxPath, idx);
+} catch (e) { console.error('Errore footer versione:', e.message); }
 
 // Riscrive i riferimenti con ?v=<hash> in index.html (e user-management.html):
 // a ogni build gli URL cambiano, quindi il browser non puo' servire copie

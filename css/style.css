@@ -728,6 +728,16 @@ input[type="month"] {
 }
 
 
+.app-version {
+    text-align: center;
+    font-size: 0.7rem;
+    color: var(--primary);
+    opacity: 0.75;
+    padding: 0 10px 12px;
+    letter-spacing: 1px;
+    font-weight: 600;
+}
+
 /* --- Fixed Bottom Navigation Bar --- */
 .bottom-nav-bar {
     position: fixed;

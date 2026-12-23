@@ -1,9 +1,14 @@
 // Service worker Orari TS — notifiche push (promemoria report ore 18:00).
 // Ambito: /orari-test/ su GitHub Pages (sw.js alla radice del sito).
-// NOTA CACHE: questo service worker NON ha un handler 'fetch' di proposito:
-// non mette mai in cache ne' serve copie vecchie di bundle.js, style.css o
-// index.html. Gli aggiornamenti arrivano con URL versionati (?v=<hash>)
-// e con il controllo in js/update-check.js + version.json.
+// CACHE APP SHELL (23/12/2026, richiesta Fabio: banner oro + codice
+// versione, doppia conferma): index/bundle/css vengono serviti dalla
+// cache di QUESTA versione, cosi' un publish nuovo NON si assorbe in
+// silenzio all'apertura: resta la versione vecchia, js/update-check.js
+// vede version.json nuovo e mostra il banner oro; solo il tocco di
+// Fabio attiva il nuovo SW (messaggio orari-skip-waiting) e ricarica.
+// version.json e le API non vengono MAI messi in cache. La push resta
+// invariata: finche' il nuovo SW aspetta, risponde quello attivo, che
+// ha gia' la logica push corretta (mostra sempre).
 // - 'push': il server (relay Cloudflare) invia { title, body, date, url };
 //   qui viene mostrata la notifica, anche ad app chiusa.
 // - 'notificationclick': apre (o riporta in primo piano) l'app sulla
@@ -64,10 +69,66 @@ async function showReminderOnce(p, force) {
     await markShown(p.date);
 }
 
-// Nuova versione del service worker attiva subito, senza aspettare
-// la chiusura di tutte le finestre (banner oro non sempre visto).
-self.addEventListener('install', (event) => { event.waitUntil(self.skipWaiting()); });
-self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
+// Versione di questo SW, stampata da build-bundle.js a ogni publish.
+const SW_VERSION = 'fe6c53c63eca';
+const SHELL_CACHE = 'orari-shell-' + SW_VERSION;
+const SHELL_FILES = [
+    './',
+    'index.html',
+    'js/bundle.js?v=' + SW_VERSION,
+    'css/style.css?v=' + SW_VERSION
+];
+
+// Install: precarica la shell nuova ma NON skipWaiting: il nuovo SW
+// aspetta il tocco sul banner oro (o la chiusura di tutte le finestre).
+self.addEventListener('install', (event) => {
+    event.waitUntil((async () => {
+        try {
+            const cache = await caches.open(SHELL_CACHE);
+            await cache.addAll(SHELL_FILES);
+        } catch (e) { /* shell incompleta: fetch ricadra' sulla rete */ }
+    })());
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil((async () => {
+        try {
+            const keys = await caches.keys();
+            await Promise.all(keys
+                .filter((k) => k.startsWith('orari-shell-') && k !== SHELL_CACHE)
+                .map((k) => caches.delete(k)));
+        } catch (e) { /* best-effort */ }
+        await self.clients.claim();
+    })());
+});
+
+// Solo app shell stessa origine: navigazioni, bundle e css.
+// Cache-first: e' cio' che impedisce l'aggiornamento silenzioso.
+// Con ?v= nella navigazione (tocco banner senza SW in attesa) si va
+// in rete e si aggiorna la cache. Tutto il resto: rete, mai cache.
+self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (req.method !== 'GET') return;
+    let url;
+    try { url = new URL(req.url); } catch (e) { return; }
+    if (url.origin !== self.location.origin) return;
+    const path = url.pathname;
+    const isShell = req.mode === 'navigate'
+        || path.endsWith('/js/bundle.js')
+        || path.endsWith('/css/style.css');
+    if (!isShell) return;
+    const bypass = req.mode === 'navigate' && url.searchParams.has('v');
+    event.respondWith((async () => {
+        const cache = await caches.open(SHELL_CACHE);
+        if (!bypass) {
+            const hit = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
+            if (hit) return hit;
+        }
+        const res = await fetch(req);
+        try { if (res && res.ok) await cache.put(req, res.clone()); } catch (e) { /* ignora */ }
+        return res;
+    })());
+});
 
 function notificationPayload(data) {
     const d = (data && typeof data === 'object') ? data : {};
@@ -116,6 +177,7 @@ self.addEventListener('notificationclick', (event) => {
 
 self.addEventListener('message', (event) => {
     const data = event.data || {};
+    if (data.type === 'orari-skip-waiting') { self.skipWaiting(); return; }
     if (data.type !== 'orari-show-notification') return;
     const p = notificationPayload(data);
     event.waitUntil(showReminderOnce(p));
