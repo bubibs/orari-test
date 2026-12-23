@@ -6,7 +6,7 @@
 
 (function() {
     'use strict';
-    window.ORARI_APP_VERSION = '20f03f1514c5'; // iniettata dalla build (vedi version.json)
+    window.ORARI_APP_VERSION = 'a5cd00808968'; // iniettata dalla build (vedi version.json)
 
     // === MODULE: AUTH ===
 // --- Autenticazione e Gestione Utenti (Multi-Utente, Cloud Sync, Admin & OTP Reset) ---
@@ -5167,6 +5167,10 @@ const UpdateCheck = {
         try { this._dismissedVersion = localStorage.getItem(this.DISMISS_KEY) || null; } catch (e) { this._dismissedVersion = null; }
         await this.checkNow();
         try {
+            // Ricontrollo poco dopo l'avvio: se al primo giro la rete o la
+            // propagazione di version.json non erano pronte, il banner
+            // esce comunque entro un minuto senza riaprire l'app.
+            setTimeout(() => { this.checkNow(); }, 60 * 1000);
             this._timer = setInterval(() => { this.checkNow(); }, this.CHECK_INTERVAL_MS);
             document.addEventListener('visibilitychange', () => {
                 if (!document.hidden && Date.now() - this._lastCheck > this.MIN_CHECK_GAP_MS) this.checkNow();
@@ -5181,7 +5185,7 @@ const UpdateCheck = {
         try {
             const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
             const to = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, this.FETCH_TIMEOUT_MS) : null;
-            const res = await fetch('version.json', { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+            const res = await fetch('version.json?t=' + Date.now(), { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
             if (to) clearTimeout(to);
             if (!res || !res.ok) return false;
             const data = await res.json();
