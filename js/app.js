@@ -3538,9 +3538,15 @@ class App {
             this.showToast('Questo browser non può inviare notifiche. Prova ad aprire Orari TS da un altro browser.', 'error');
             return;
         }
-        const ok = await window.PushReminder.setEnabled(true);
-        if (!ok) {
+        this.showToast('Ri-registrazione notifiche in corso...');
+        const result = await window.PushReminder.setEnabled(true);
+        if (!result) {
             this.showToast('Non hai consentito le notifiche: il promemoria resta spento. Puoi riattivarlo da "Attiva notifiche" quando vuoi.', 'error');
+            this.refreshPushStatus();
+            return;
+        }
+        if (!result.ok || !result.cloudOk) {
+            this.showToast('Ri-registrazione non riuscita: premi di nuovo "Attiva notifiche". Nessun dato perso.', 'error');
             this.refreshPushStatus();
             return;
         }
@@ -3555,7 +3561,7 @@ class App {
             if (form && form.elements['reminderReport18']) form.elements['reminderReport18'].checked = true;
             window.PushReminder.schedule();
         } catch (e) { console.warn('Salvataggio promemoria fallito:', e); }
-        this.showToast('Notifiche attivate: promemoria report acceso all\'orario scelto nelle impostazioni.');
+        this.showToast('Notifiche ri-registrate: promemoria report acceso all\'orario scelto. Ora chiudi l\'app e avvisa Dex per il test.');
         this.refreshPushStatus();
     }
 

@@ -238,9 +238,13 @@ const PushReminder = {
     },
 
     // Crea (o recupera) la sottoscrizione push e la invia al cloud.
-    // Ritorna { ok, reason } — reason: 'subscribed' | 'no-vapid' |
-    // 'no-permission' | 'unsupported' | 'failed'.
-    async subscribe() {
+    // Con forceRenew (solo pulsante "Attiva notifiche", gesto utente):
+    // cancella la sottoscrizione esistente e ne crea una nuova, cosi'
+    // la ri-registrazione e' vera e non riusa un endpoint morto.
+    // init() chiama subscribe() senza opzioni: re-sync senza cancellare.
+    // Ritorna { ok, reason, cloudOk, renewed }.
+    async subscribe(options) {
+        const forceRenew = !!(options && options.forceRenew);
         if (!this.isSupported()) return { ok: false, reason: 'unsupported' };
         if (this.permission() !== 'granted') return { ok: false, reason: 'no-permission' };
         if (!this.VAPID_PUBLIC_KEY) return { ok: false, reason: 'no-vapid' };
@@ -248,6 +252,11 @@ const PushReminder = {
             const reg = await this.ensureServiceWorker();
             if (!reg) return { ok: false, reason: 'failed' };
             let sub = await reg.pushManager.getSubscription();
+            let renewed = false;
+            if (forceRenew && sub) {
+                try { await sub.unsubscribe(); renewed = true; } catch (e) { /* best effort: si prova comunque a ricreare */ }
+                sub = null;
+            }
             // Rotazione chiave VAPID: una sottoscrizione creata con la
             // chiave vecchia non puo' ricevere push firmate con la nuova
             // (Apple risponde 403). Se la chiave salvata differisce,
@@ -285,7 +294,7 @@ const PushReminder = {
                     cloudOk = !r || r.success !== false;
                 }
             } catch (e) { console.warn('Sync sottoscrizione push cloud fallita:', e); }
-            return { ok: true, reason: 'subscribed', cloudOk };
+            return { ok: true, reason: 'subscribed', cloudOk, renewed };
         } catch (e) {
             console.warn('Sottoscrizione push fallita:', e);
             return { ok: false, reason: 'failed' };
@@ -294,18 +303,20 @@ const PushReminder = {
 
     // Attiva il promemoria: registra il service worker e chiede il
     // permesso (deve partire da un gesto dell'utente, es. il pulsante
-    // "Attiva notifiche"). Ritorna true solo se il permesso e' concesso.
+    // "Attiva notifiche"). Ritorna false senza permesso, altrimenti
+    // l'esito { ok, reason, cloudOk, renewed } della ri-registrazione.
     async setEnabled(on) {
         if (!on) return true;
         if (!this.isSupported()) return false;
         await this.ensureServiceWorker();
         const perm = await this.requestPermission();
         if (perm !== 'granted') return false;
-        // Sottoscrizione push best-effort: se la chiave VAPID non c'e'
-        // ancora, resta solo il promemoria locale (non e' un errore).
-        await this.subscribe();
+        // Pulsante "Attiva notifiche": ri-registrazione VERA
+        // (unsubscribe esistente + nuova subscription + salvataggio
+        // cloud). Ritorna l'esito per il toast; nessun dato toccato.
+        const result = await this.subscribe({ forceRenew: true });
         this.schedule();
-        return true;
+        return result;
     },
 
     // --- Invio del promemoria locale ---
