@@ -5,7 +5,7 @@
 //   js/bundle.js + css/style.css e lo scrive in version.json e nei
 //   riferimenti di index.html (?v=<hash>). Ogni deploy ha URL diversi:
 //   il browser scarica i file nuovi senza dover svuotare la cache.
-// - Questa classe, all'avvio e poi ogni 30 minuti (e quando la scheda
+// - Questa classe, all'avvio e poi ogni 2 minuti (e quando la scheda
 //   torna in primo piano), scarica version.json con cache: no-store e
 //   confronta la versione online con quella in esecuzione
 //   (window.ORARI_APP_VERSION, iniettata dalla build).
@@ -26,8 +26,8 @@ const UpdateCheck = {
     _lastCheck: 0,
     _timer: null,
 
-    CHECK_INTERVAL_MS: 30 * 60 * 1000,
-    MIN_CHECK_GAP_MS: 5 * 60 * 1000,
+    CHECK_INTERVAL_MS: 2 * 60 * 1000,
+    MIN_CHECK_GAP_MS: 30 * 1000,
     FETCH_TIMEOUT_MS: 8000,
     DISMISS_KEY: 'orari_update_dismissed_version',
 
@@ -44,7 +44,7 @@ const UpdateCheck = {
         try { this._dismissedVersion = localStorage.getItem(this.DISMISS_KEY) || null; } catch (e) { this._dismissedVersion = null; }
         this._showVersionLabel();
         this._watchServiceWorker();
-        await this.checkNow();
+        try { await this.checkNow(); } catch (e) { /* i timer sotto devono partire comunque */ }
         try {
             // Ricontrollo poco dopo l'avvio: se al primo giro la rete o la
             // propagazione di version.json non erano pronte, il banner
@@ -61,6 +61,7 @@ const UpdateCheck = {
         if (typeof fetch === 'undefined') return false;
         this._lastCheck = Date.now();
         let online = '';
+        let onlineLabel = '';
         try {
             const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
             const to = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, this.FETCH_TIMEOUT_MS) : null;
@@ -69,11 +70,12 @@ const UpdateCheck = {
             if (!res || !res.ok) return false;
             const data = await res.json();
             online = (data && data.version) ? String(data.version) : '';
+            onlineLabel = (data && data.label) ? String(data.label) : '';
         } catch (e) {
             return false; // offline o errore: silenzioso, riprova al prossimo giro
         }
         if (this.shouldShowUpdate(this._version, online, this._dismissedVersion)) {
-            this._showBanner(online, (data && data.label) ? String(data.label) : '');
+            this._showBanner(online, onlineLabel);
             return true;
         }
         return false;
