@@ -76,7 +76,7 @@ async function showReminderOnce(p, force) {
 }
 
 // Versione di questo SW, stampata da build-bundle.js a ogni publish.
-const SW_VERSION = '5e2e59cb7e4f';
+const SW_VERSION = '322fdd6b331a';
 const SHELL_CACHE = 'orari-shell-' + SW_VERSION;
 const SHELL_FILES = [
     './',

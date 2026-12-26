@@ -2190,3 +2190,26 @@ html, body {
 .header-actions #user-header-badge {
     margin-left: 16px;
 }
+
+/* Fix 26/12/2026: nuvoletta tagliata su iPhone. Con il margine extra
+   verso il badge, l'header a ~390px va in overflow e il flex restringe
+   il contenitore cloud: l'SVG (overflow hidden di default) viene
+   tagliato di lato. Cloud/meteo/AI non si restringono piu', lo spazio
+   si recupera da logo e distanze meteo; distanza nuvoletta-badge
+   resta 26px (gap 4 + margin 22 su telefono). */
+.header-actions #cloud-status,
+.header-actions #weather-header,
+.header-actions .ai-header-btn {
+    flex: 0 0 auto;
+}
+#cloud-icon {
+    display: block;
+    flex: none;
+    overflow: visible;
+}
+@media (max-width: 480px) {
+    .logo-area { min-width: 0; }
+    .logo-area h1 { font-size: 0.98rem !important; white-space: nowrap; }
+    #weather-header .fade-in { gap: 4px !important; }
+    .header-actions .ai-header-btn { padding: 3px 5px !important; }
+}
