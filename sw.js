@@ -76,7 +76,7 @@ async function showReminderOnce(p, force) {
 }
 
 // Versione di questo SW, stampata da build-bundle.js a ogni publish.
-const SW_VERSION = 'e22dddfb2aa8';
+const SW_VERSION = 'eb2024338139';
 const SHELL_CACHE = 'orari-shell-' + SW_VERSION;
 const SHELL_FILES = [
     './',
@@ -85,14 +85,35 @@ const SHELL_FILES = [
     'css/style.css?v=' + SW_VERSION
 ];
 
-// Install: precarica la shell nuova ma NON skipWaiting: il nuovo SW
-// aspetta il tocco sul banner oro (o la chiusura di tutte le finestre).
+// Shell con banner oro rotto (26/12/2026): Versione 2026.12.26.1
+// (5e2e59cb7e4f) e .2 (322fdd6b331a) si rompono in checkNow proprio
+// quando rilevano l'aggiornamento, quindi il banner non esce mai e
+// il messaggio orari-skip-waiting non parte: deadlock, il nuovo SW
+// resta in attesa per sempre ad app sospesa in background iOS.
+// SOLO se una di queste shell e' in cache, il nuovo SW si attiva
+// subito (skipWaiting) e ricarica i client sulla shell nuova.
+// In tutti gli altri casi niente skipWaiting: resta il banner oro
+// tap-to-update scelto da Fabio.
+const BROKEN_BANNER_SHELLS = [
+    'orari-shell-5e2e59cb7e4f',
+    'orari-shell-322fdd6b331a'
+];
+let rescueBrokenBanner = false;
+
+// Install: precarica la shell nuova ma NON skipWaiting (tranne
+// rescue sopra): il nuovo SW aspetta il tocco sul banner oro
+// (o la chiusura di tutte le finestre).
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
+        try {
+            const keys = await caches.keys();
+            rescueBrokenBanner = keys.some((k) => BROKEN_BANNER_SHELLS.includes(k));
+        } catch (e) { /* senza lettura cache: comportamento normale */ }
         try {
             const cache = await caches.open(SHELL_CACHE);
             await cache.addAll(SHELL_FILES);
         } catch (e) { /* shell incompleta: fetch ricadra' sulla rete */ }
+        if (rescueBrokenBanner) await self.skipWaiting();
     })());
 });
 
@@ -105,6 +126,21 @@ self.addEventListener('activate', (event) => {
                 .map((k) => caches.delete(k)));
         } catch (e) { /* best-effort */ }
         await self.clients.claim();
+        if (rescueBrokenBanner) {
+            // La pagina aperta e' ancora quella col banner rotto:
+            // ricaricala una volta sulla shell nuova (?v= salta la
+            // cache shell e prende index fresco). Solo in rescue.
+            try {
+                const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+                await Promise.all(clientList.map(async (client) => {
+                    try {
+                        const url = new URL(client.url);
+                        url.searchParams.set('v', SW_VERSION);
+                        await client.navigate(url.href);
+                    } catch (e) { /* client non navigabile: alla prossima apertura */ }
+                }));
+            } catch (e) { /* best-effort */ }
+        }
     })());
 });
 
