@@ -1188,9 +1188,9 @@ input[type="month"] {
     .header-actions {
         gap: 4px !important;
     }
-    /* Nuvoletta cloud piu' lontana dal badge utente (26px totali) */
+    /* Nuvoletta cloud riavvicinata al badge utente (16px totali: gap 4 + 12) */
     #user-header-badge {
-        margin-left: 22px;
+        margin-left: 12px;
     }
     .ai-header-btn {
         padding: 3px 6px !important;
@@ -2186,9 +2186,9 @@ html, body {
 }
 
 
-/* Nuvoletta cloud piu' lontana dal badge utente: gap 10 + 16 = 26px */
+/* Nuvoletta cloud riavvicinata al badge utente: gap 10 + 6 = 16px */
 .header-actions #user-header-badge {
-    margin-left: 16px;
+    margin-left: 6px;
 }
 
 /* Fix 26/12/2026: nuvoletta tagliata su iPhone. Con il margine extra
@@ -2196,7 +2196,7 @@ html, body {
    il contenitore cloud: l'SVG (overflow hidden di default) viene
    tagliato di lato. Cloud/meteo/AI non si restringono piu', lo spazio
    si recupera da logo e distanze meteo; distanza nuvoletta-badge
-   resta 26px (gap 4 + margin 22 su telefono). */
+   poi ridotta a 16px (gap 4 + margin 12 su telefono, 26/12 sera). */
 .header-actions #cloud-status,
 .header-actions #weather-header,
 .header-actions .ai-header-btn {
